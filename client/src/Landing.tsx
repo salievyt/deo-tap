@@ -342,7 +342,7 @@ export function Landing() {
           </span>
           <span>
             <Link size={18} />
-            Постоянная ссылка
+            Ссылка для гостей
           </span>
           <span>
             <Coffee size={19} />

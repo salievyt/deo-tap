@@ -11,6 +11,12 @@ function security(response) {
 export default {
   async fetch(request, env, ctx) {
     try {
+      const route = new URL(request.url).pathname;
+      if (['/demo/menu', '/demo/page'].includes(route) && ['GET', 'HEAD'].includes(request.method)) {
+        const slug = route.endsWith('menu') ? env.PUBLIC_DEMO_MENU_SLUG : env.PUBLIC_DEMO_PAGE_SLUG;
+        if (typeof slug !== 'string' || !/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return security(new Response('Демонстрация готовится',{status:503,headers:{'Cache-Control':'no-store'}}));
+        return security(new Response(null,{status:302,headers:{Location:`/${route.endsWith('menu')?'m':'p'}/${slug}`,'Cache-Control':'no-store'}}));
+      }
       const response = await handleApi(request, env, ctx);
       if (response) return security(response);
       const url = new URL(request.url);

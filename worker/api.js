@@ -3,6 +3,8 @@ import qrcode from 'qrcode-generator';
 // This module runs behind Sites dispatch, which owns and overwrites oai-authenticated-*.
 // No query/body/local-storage identity is accepted. The Django source remains independent.
 const STAFF_EMAIL = 'salievyt@gmail.com';
+const SERVICE_ID = 'deo-managed-service';
+const SERVICE_EMAIL = 'managed-service@deo-tap.invalid';
 const MANAGERS = ['owner', 'admin'];
 const EDITORS = ['owner', 'admin', 'editor'];
 const MAX_BODY = 1024 * 1024;
@@ -89,8 +91,53 @@ function csrf(request) {
 function identity(request) {
   const userId = request.headers.get('oai-authenticated-user-id');
   const email = (request.headers.get('oai-authenticated-user-email') || '').trim().toLowerCase();
-  if (!userId || userId.length > 256 || !email || email.length > 254) return null;
+  if (!userId || userId === SERVICE_ID || userId.length > 256 || !email || email.length > 254) return null;
   return {id: userId, email, is_staff: email === STAFF_EMAIL};
+}
+/**
+ * Managed-service API (server-to-server only):
+ *   GET /internal/v1/session
+ *   GET,POST /internal/v1/organizations
+ *   GET /internal/v1/organizations/{id}
+ *   GET,POST /internal/v1/pages or /menus
+ *   GET,PATCH /internal/v1/pages/{id} or /menus/{id}
+ *   POST /internal/v1/pages/{id}/publish or /unpublish (also /menus)
+ *   GET /internal/v1/pages/{id}/qr or /menus/{id}/qr (published content only)
+ *
+ * Requires Authorization: Bearer <DEO_SERVICE_API_KEY>. Configure the secret at
+ * runtime using >=32 cryptographically random bytes encoded as base64url or hex.
+ * No query key, cookie, client identity, membership grants or physical tags are
+ * accepted. Rotating the runtime key preserves the fixed service-owned data.
+ * Existing visitor accounts and their memberships are never adopted by this API.
+ */
+async function serviceIdentity(request, env) {
+  const configured = env.DEO_SERVICE_API_KEY;
+  const match = /^Bearer ([A-Za-z0-9_-]{43,256})$/.exec(request.headers.get('authorization') || '');
+  const reject = () => { throw new HttpError(401, 'Требуется служебная авторизация.', {'WWW-Authenticate': 'Bearer realm="DEO managed service"'}); };
+  if (typeof configured !== 'string' || !/^[A-Za-z0-9_-]{43,256}$/.test(configured) || !match) reject();
+  const [expected, supplied] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(configured)),
+    crypto.subtle.digest('SHA-256', enc.encode(match[1])),
+  ]);
+  const left = new Uint8Array(expected), right = new Uint8Array(supplied);
+  let difference = 0;
+  // Fixed 32-byte digests; consume every byte without a secret-dependent exit.
+  for (let index = 0; index < 32; index++) difference |= left[index] ^ right[index];
+  if (difference !== 0) reject();
+  return {id: SERVICE_ID, email: SERVICE_EMAIL, is_staff: false, is_service: true};
+}
+async function ensureServiceUser(db, user) {
+  // Never UPDATE or adopt an existing visitor record if a reserved-ID collision occurs.
+  await db.prepare('INSERT INTO users (id,email,created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING').bind(user.id, user.email, now()).run();
+  const existing = await db.prepare('SELECT email FROM users WHERE id=?').bind(user.id).first();
+  if (!existing || existing.email !== SERVICE_EMAIL) fail(503, 'Служебная учётная запись недоступна.');
+}
+function qrResponse(target, filename) {
+  const qr = qrcode(0, 'M'); qr.addData(target); qr.make();
+  return new Response(qr.createSvgTag({scalable: true, margin: 4}), {headers: {'Content-Type': 'image/svg+xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}.svg"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}});
+}
+function publicBase(request, env) {
+  return typeof env.PUBLIC_BASE_URL === 'string' && /^https:\/\/[^/]+$/.test(env.PUBLIC_BASE_URL) ? env.PUBLIC_BASE_URL : new URL(request.url).origin;
 }
 async function ensureUser(db, user) {
   await db.prepare('INSERT INTO users (id,email,created_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email').bind(user.id, user.email, now()).run();
@@ -214,6 +261,7 @@ async function organizationsApi(request, db, user, route) {
       const matches = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).all();
       if (matches.results.length !== 1) fail(400, 'Сотрудник должен сначала войти на сайт через ChatGPT.');
       const target = matches.results[0];
+      if (target.id === SERVICE_ID) fail(403, 'Служебную учётную запись нельзя добавлять в клиентские организации.');
       const existing = await db.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?').bind(org.id, target.id).first();
       if (existing?.role === 'owner' || (existing?.role === 'admin' && org.role !== 'owner')) fail(403, 'Недостаточно прав для изменения этой роли.');
       await db.batch([
@@ -313,9 +361,7 @@ async function tagsApi(request, db, user, route, env) {
     return json(serializeTag({...row, status, updated_at: stamp}));
   }
   if (route.length === 2 && route[1] === 'qr' && method === 'GET') {
-    const base = typeof env.PUBLIC_BASE_URL === 'string' && /^https:\/\/[^/]+$/.test(env.PUBLIC_BASE_URL) ? env.PUBLIC_BASE_URL : new URL(request.url).origin;
-    const qr = qrcode(0, 'M'); qr.addData(`${base}/t/${row.public_code}`); qr.make();
-    return new Response(qr.createSvgTag({scalable: true, margin: 4}), {headers: {'Content-Type': 'image/svg+xml; charset=utf-8', 'Content-Disposition': `attachment; filename="deo-tap-${row.public_code}.svg"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}});
+    return qrResponse(`${publicBase(request, env)}/t/${row.public_code}`, `deo-tap-${row.public_code}`);
   }
   fail(405, 'Метод не поддерживается.');
 }
@@ -366,8 +412,11 @@ export async function handleApi(request, env) {
   const url = new URL(request.url), path = url.pathname;
   const publicMatch = path.match(/^\/(p|m|t)\/([^/]+)$/);
   const apiMatch = path.startsWith('/api/v1/');
-  if (!publicMatch && !apiMatch && !['/healthz', '/readyz'].includes(path)) return null;
+  const internalMatch = path.startsWith('/internal/v1/');
+  if (!publicMatch && !apiMatch && !internalMatch && !['/healthz', '/readyz'].includes(path)) return null;
   try {
+    // Authenticate this namespace before any storage probe or ordinary dispatch identity.
+    const serviceUser = internalMatch ? await serviceIdentity(request, env) : null;
     if (['/healthz', '/readyz'].includes(path) && !['GET', 'HEAD'].includes(request.method)) fail(405, 'Метод не поддерживается.');
     if (path === '/healthz') return json({status: 'ok'});
     const db = env.DB;
@@ -382,8 +431,30 @@ export async function handleApi(request, env) {
       const result = publicMatch[1] === 't' ? await redirectTag(db, publicMatch[2]) : await publicContent(request, db, publicMatch[1] === 'p' ? 'pages' : 'menus', publicMatch[2]);
       return request.method === 'HEAD' ? new Response(null, result) : result;
     }
-    const route = path.slice('/api/v1/'.length).split('/').filter(Boolean);
-    const user = identity(request);
+    const route = path.slice(internalMatch ? '/internal/v1/'.length : '/api/v1/'.length).split('/').filter(Boolean);
+    const user = internalMatch ? serviceUser : identity(request);
+    if (internalMatch) {
+      if (!['GET', 'HEAD', 'POST', 'PATCH', 'OPTIONS'].includes(request.method)) fail(405, 'Метод не поддерживается.');
+      if (!['organizations', 'pages', 'menus', 'session'].includes(route[0]) || (route[0] === 'organizations' && route.length > 1 && !(route.length === 2 && /^\d+$/.test(route[1])))) fail(403, 'Операция недоступна служебному каналу.');
+      // Bearer is the sole authority here; cookie/origin/ChatGPT headers cannot select a principal.
+      const reading = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+      await limit(db, request, user, reading ? 'service-read' : 'service-write', reading ? 1200 : 600);
+      await ensureServiceUser(db, user);
+      if (route.join('/') === 'session' && ['GET', 'HEAD'].includes(request.method)) return json({authenticated: true, principal: SERVICE_ID, is_staff: false, auth_mode: 'service'});
+      if (request.method === 'OPTIONS') return json({}, 200, {'Allow': 'GET, POST, PATCH, HEAD, OPTIONS'});
+      if (['pages', 'menus'].includes(route[0]) && route.length === 3 && route[2] === 'qr' && ['GET', 'HEAD'].includes(request.method)) {
+        const row = await owned(db, user, route[0], route[1]);
+        if (row.published_json === null) fail(409, 'Опубликуйте страницу или меню перед созданием QR.');
+        // Digital pilots use the exact deployed origin that serves the published page.
+        const result = qrResponse(`${url.origin}/${route[0] === 'pages' ? 'p' : 'm'}/${row.slug}`, `deo-tap-${row.slug}`);
+        return request.method === 'HEAD' ? new Response(null, result) : result;
+      }
+      let result;
+      if (route[0] === 'organizations') result = await organizationsApi(request, db, user, route.slice(1));
+      else if (['pages', 'menus'].includes(route[0])) result = await contentApi(request, db, user, route[0], route.slice(1));
+      else fail(405, 'Метод не поддерживается.');
+      return request.method === 'HEAD' ? new Response(null, result) : result;
+    }
     if (route.join('/') === 'auth/session' && ['GET', 'HEAD'].includes(request.method)) {
       if (user) await ensureUser(db, user);
       const token = /^[A-Za-z0-9_-]{43}$/.test(cookie(request, 'csrftoken')) ? cookie(request, 'csrftoken') : randomCode(32);

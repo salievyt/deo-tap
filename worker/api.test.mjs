@@ -55,6 +55,17 @@ class Client {
 }
 const dish = (price = '199.29') => ({title: 'Блюдо', title_kg: 'Тамак', title_en: 'Dish', description: 'Описание', price, image_url: '', available: true});
 const menuData = org => ({organization: org.id, title: 'Меню', title_en: 'Menu', categories: [{title: 'Основное', title_en: 'Main', items: [dish()]}]});
+const SERVICE_TEST_KEY = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+class ServiceClient extends Client {
+  constructor(db) { super(db, null); this.env.DEO_SERVICE_API_KEY = SERVICE_TEST_KEY; }
+  async request(path, method = 'GET', body, extra = {}) {
+    const headers = {'Content-Type': 'application/json', 'Authorization': `Bearer ${SERVICE_TEST_KEY}`, ...extra};
+    for (const [name, value] of Object.entries(headers)) if (value === null) delete headers[name];
+    const internalPath = path.replace(/^\/api\/v1\//, '/internal/v1/');
+    return handleApi(new Request(`https://deo.test${internalPath}`, {method, headers, ...(body !== undefined ? {body: JSON.stringify(body)} : {})}), this.env);
+  }
+  async session() { return (await this.request('/internal/v1/session')).json(); }
+}
 
 test('only dispatch identity authenticates; old passwords do not fake authentication', async () => {
   const db = new LocalD1(), anonymous = new Client(db, null);
@@ -211,4 +222,79 @@ test('health checks fail closed without exposing storage details', async () => {
   assert.equal(response.status, 503);
   assert.doesNotMatch(await response.text(), /private storage/);
   assert.equal(await handleApi(request('/'), {}), null);
+});
+
+test('service API requires a configured strong bearer, never cookies or dispatch identity', async () => {
+  const db = new LocalD1();
+  const request = (headers = {}, query = '') => new Request(`https://deo.test/internal/v1/organizations${query}`, {headers});
+  const runtime = {DB: db, DEO_SERVICE_API_KEY: SERVICE_TEST_KEY};
+  for (const headers of [{}, {'Authorization': 'Bearer wrong'}, {'Authorization': `Bearer ${'x'.repeat(64)}`}, {'Cookie': `service_api_key=${SERVICE_TEST_KEY}`, 'Origin': 'https://deo.test'}, {'oai-authenticated-user-id': 'real-owner', 'oai-authenticated-user-email': 'salievyt@gmail.com'}]) {
+    const response = await handleApi(request(headers), runtime);
+    assert.equal(response.status, 401);
+    assert.match(response.headers.get('www-authenticate'), /^Bearer/);
+  }
+  assert.equal((await handleApi(request({}, `?api_key=${SERVICE_TEST_KEY}`), runtime)).status, 401);
+  assert.equal((await handleApi(request({'Authorization': `Bearer ${SERVICE_TEST_KEY}`}), {DB: db})).status, 401);
+  assert.equal((await handleApi(request({'Authorization': 'Bearer short'}), {DB: db, DEO_SERVICE_API_KEY: 'short'})).status, 401);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+  const sessionResponse = await new ServiceClient(db).request('/internal/v1/session');
+  assert.deepEqual(await sessionResponse.json(), {authenticated: true, principal: 'deo-managed-service', is_staff: false, auth_mode: 'service'});
+  assert.equal(sessionResponse.headers.get('set-cookie'), null);
+  assert.equal((await handleApi(new Request('https://deo.test/api/v1/organizations', {headers: {'Authorization': `Bearer ${SERVICE_TEST_KEY}`}}), runtime)).status, 401);
+  assert.equal((await handleApi(new Request('https://deo.test/api/v1/organizations', {headers: {'oai-authenticated-user-id': 'deo-managed-service', 'oai-authenticated-user-email': 'salievyt@gmail.com'}}), runtime)).status, 401);
+});
+
+test('service channel creates, edits, publishes and exports page/menu QR without cookie auth', async () => {
+  const db = new LocalD1(), service = new ServiceClient(db), visitor = new Client(db, null);
+  const org = await service.createOrg('Управляемый пилот'), page = await service.createPage(org, 'Пилотная страница');
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}/qr`)).status, 409);
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}/publish`, 'POST')).status, 200);
+  const qr = await service.request(`/internal/v1/pages/${page.id}/qr`);
+  assert.equal(qr.status, 200); assert.match(await qr.text(), /<svg/);
+  assert.match(await (await visitor.request(`/p/${page.slug}`)).text(), /Пилотная страница/);
+  const before = await (await visitor.request(`/p/${page.slug}`)).text();
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}`, 'PATCH', {title: 'Новый черновик'})).status, 200);
+  assert.equal(await (await visitor.request(`/p/${page.slug}`)).text(), before);
+  const menuResponse = await service.request('/internal/v1/menus', 'POST', menuData(org));
+  assert.equal(menuResponse.status, 201);
+  const menu = await menuResponse.json();
+  assert.equal((await service.request(`/internal/v1/menus/${menu.id}/publish`, 'POST')).status, 200);
+  assert.equal((await service.request(`/internal/v1/menus/${menu.id}/qr`)).status, 200);
+  assert.match(await (await visitor.request(`/m/${menu.slug}`)).text(), /199.29/);
+  assert.equal((await service.request(`/internal/v1/menus/${menu.id}/unpublish`, 'POST')).status, 200);
+  assert.equal((await visitor.request(`/m/${menu.slug}`)).status, 404);
+});
+
+test('service principal cannot impersonate or access ordinary tenant data or grant membership', async () => {
+  const db = new LocalD1(), customer = new Client(db), service = new ServiceClient(db);
+  const org = await customer.createOrg(), page = await customer.createPage(org);
+  const originalUsers = db.sqlite.prepare('SELECT * FROM users').all();
+  const spoof = {'oai-authenticated-user-id': customer.user, 'oai-authenticated-user-email': 'salievyt@gmail.com', 'Cookie': customer.cookie};
+  assert.deepEqual(await (await service.request('/internal/v1/organizations?user_id=business-one', 'GET', undefined, spoof)).json(), []);
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}`, 'GET', undefined, spoof)).status, 404);
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}`, 'PATCH', {title: 'stolen', user_id: customer.user}, spoof)).status, 404);
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}/publish`, 'POST', undefined, spoof)).status, 404);
+  assert.equal((await service.request(`/internal/v1/pages/${page.id}/qr`, 'GET', undefined, spoof)).status, 404);
+  assert.equal((await service.request('/internal/v1/pages', 'POST', {organization: org.id, title: 'stolen', user_id: customer.user}, spoof)).status, 404);
+  assert.equal((await service.request(`/internal/v1/organizations/${org.id}/members`, 'POST', {email: 'someone@example.net', role: 'admin'})).status, 403);
+  assert.equal((await service.request('/internal/v1/tags', 'GET')).status, 403);
+  assert.equal((await service.request('/internal/v1/tags', 'POST', {organization: org.id, name: 'Tag', target_url: 'https://example.net', is_staff: true}, spoof)).status, 403);
+  assert.equal((await customer.request(`/api/v1/organizations/${org.id}/members`, 'POST', {email: 'managed-service@deo-tap.invalid', role: 'admin'})).status, 403);
+  assert.deepEqual(db.sqlite.prepare('SELECT * FROM users WHERE id!=?').all('deo-managed-service'), originalUsers);
+  const serviceOrg = await service.createOrg();
+  assert.equal((await customer.request(`/api/v1/organizations/${serviceOrg.id}`)).status, 404);
+  assert.equal(db.sqlite.prepare('SELECT role FROM memberships WHERE organization_id=?').get(serviceOrg.id).role, 'owner');
+});
+
+test('service API keeps database rate limits across requests and never adopts a colliding user', async () => {
+  const db = new LocalD1(), service = new ServiceClient(db);
+  await service.createOrg();
+  db.sqlite.exec('UPDATE rate_limits SET attempts=1200');
+  assert.equal((await new ServiceClient(db).request('/internal/v1/organizations')).status, 429);
+  assert.equal((await new ServiceClient(db).request('/internal/v1/organizations', 'POST', {name: 'Rejected'})).status, 429);
+  const separate = new LocalD1();
+  separate.sqlite.prepare('INSERT INTO users (id,email,created_at) VALUES (?,?,?)').run('deo-managed-service', 'existing@example.net', '2026-10-23T00:00:00.000Z');
+  const response = await new ServiceClient(separate).request('/internal/v1/session');
+  assert.equal(response.status, 503);
+  assert.equal(separate.sqlite.prepare('SELECT email FROM users WHERE id=?').get('deo-managed-service').email, 'existing@example.net');
 });
