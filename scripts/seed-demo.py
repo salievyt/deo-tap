@@ -6,6 +6,7 @@ read from arguments, written to disk, printed, or sent beyond the fixed origin.
 No network work happens when this module is imported.
 """
 import json
+from pathlib import Path
 import re
 import ssl
 import sys
@@ -19,6 +20,8 @@ ORG_NAME = 'DEO TAP — управляемые примеры'
 PAGE_TITLE = 'DEO TAP — вымышленная студия (демо)'
 MENU_TITLE = 'DEO TAP — вымышленное кафе (демо)'
 MAX_RESPONSE = 1024 * 1024
+DISH_IMAGE_KEYS = frozenset({'americano', 'cappuccino', 'cocoa', 'pasta', 'oatmeal', 'cheesecake'})
+MENU_IMAGE_MANIFEST = Path(__file__).resolve().parents[1] / 'client' / 'public' / 'images' / 'menu' / 'manifest.json'
 
 
 class SetupError(Exception):
@@ -149,32 +152,73 @@ def page_content():
     }
 
 
-def item(title, english, price, description, available=True):
-    return {'title': title, 'title_kg': '', 'title_en': english, 'description': description, 'description_kg': '', 'description_en': '', 'price': price, 'image_url': '', 'available': available}
+def menu_images():
+    """Read only public image URLs; a missing manifest keeps the existing blank fallback."""
+    try:
+        raw = MENU_IMAGE_MANIFEST.read_bytes()
+    except FileNotFoundError:
+        return {key: '' for key in DISH_IMAGE_KEYS}
+    except OSError:
+        raise SetupError('Не удалось прочитать список фотографий меню.') from None
+    if len(raw) > 65536:
+        raise SetupError('Список фотографий меню слишком большой.')
+    try:
+        images = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise SetupError('Список фотографий меню должен быть корректным JSON.') from None
+    if not isinstance(images, dict) or set(images) != DISH_IMAGE_KEYS:
+        raise SetupError('В списке фотографий должны быть ровно шесть ключей: americano, cappuccino, cocoa, pasta, oatmeal, cheesecake.')
+    for value in images.values():
+        if not isinstance(value, str) or len(value) > 2048 or re.search(r'[\x00-\x20\x7f]', value):
+            raise SetupError('Фотография меню должна иметь публичный HTTPS-адрес без пробелов и служебных данных.')
+        try:
+            parsed = urllib.parse.urlsplit(value)
+            decoded_path = urllib.parse.unquote(parsed.path)
+            valid = (
+                parsed.scheme == 'https' and parsed.netloc == 'tap.deo-core.codes'
+                and parsed.username is None and parsed.password is None
+                and not parsed.query and not parsed.fragment
+                and parsed.path.startswith('/images/menu/')
+                and '\\' not in decoded_path
+                and not any(part in {'.', '..'} for part in decoded_path.split('/'))
+                and re.search(r'\.(?:avif|jpe?g|png|webp)$', parsed.path, re.IGNORECASE)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise SetupError('Фотографии должны вести в https://tap.deo-core.codes/images/menu/ без query, fragment, паролей и переходов по каталогам.')
+    return images
+
+
+def item(title, english, price, description, available=True, image_url=''):
+    return {'title': title, 'title_kg': '', 'title_en': english, 'description': description, 'description_kg': '', 'description_en': '', 'price': price, 'image_url': image_url, 'available': available}
 
 
 def menu_content():
+    images = menu_images()
     return {
         'title': MENU_TITLE, 'title_kg': '', 'title_en': 'DEO TAP — fictional cafe (demo)',
-        'description': 'Вымышленный пример электронного меню DEO TAP. Все названия, описания и цены показаны только для демонстрации. Это не действующее меню и не предложение продажи блюд.',
+        'description': 'Демонстрационное меню DEO TAP. Названия и цены вымышлены, фотографии созданы как иллюстрации. Это не действующее меню; блюда не продаются.',
         'description_kg': '',
-        'description_en': 'Fictional DEO TAP menu example. All names, descriptions and prices are for demonstration only. No food is offered for sale.',
+        'description_en': 'Demonstration menu by DEO TAP. Names and prices are fictional; photographs are illustrations. No food is offered for sale.',
         'categories': [
             {'title': 'Кофе и напитки', 'title_kg': '', 'title_en': 'Coffee and drinks', 'items': [
-                item('Американо — пример', 'Americano — demo', '120.00', 'Демонстрационная позиция. Вымышленная цена.'),
-                item('Капучино — пример', 'Cappuccino — demo', '180.00', 'Демонстрационная позиция. Вымышленная цена.'),
-                item('Какао — пример', 'Cocoa — demo', '160.00', 'Демонстрационная позиция. Вымышленная цена.'),
+                item('Американо', 'Americano', '120.00', 'Эспрессо, раскрытый горячей водой.', image_url=images['americano']),
+                item('Капучино', 'Cappuccino', '180.00', 'Эспрессо, молоко и нежная молочная пена.', image_url=images['cappuccino']),
+                item('Какао', 'Cocoa', '160.00', 'Насыщенный какао на тёплом молоке.', image_url=images['cocoa']),
             ]},
             {'title': 'Кухня и десерты', 'title_kg': '', 'title_en': 'Food and desserts', 'items': [
-                item('Паста — пример', 'Pasta — demo', '350.00', 'Демонстрационная позиция. Вымышленная цена.'),
-                item('Овсяная каша — пример', 'Oatmeal — demo', '210.00', 'Демонстрационная позиция. Вымышленная цена.'),
-                item('Чизкейк — пример', 'Cheesecake — demo', '250.00', 'Демонстрация статуса «Нет в наличии». Вымышленная цена.', available=False),
+                item('Паста', 'Pasta', '350.00', 'Паста в сливочном соусе с пармезаном и базиликом.', image_url=images['pasta']),
+                item('Овсяная каша', 'Oatmeal', '210.00', 'Овсяная каша с бананом, черникой и мёдом.', image_url=images['oatmeal']),
+                item('Чизкейк', 'Cheesecake', '250.00', 'Нежный сливочный чизкейк с ягодным акцентом.', available=False, image_url=images['cheesecake']),
             ]},
         ],
     }
 
 
 def seed(api):
+    # Validate a present image manifest before making any API calls or changes.
+    menu_draft = menu_content()
     org = unique(api.call(PREFIX + 'organizations'), lambda value: value.get('name') == ORG_NAME, ORG_NAME)
     if org is None:
         org = api.call(PREFIX + 'organizations', 'POST', {'name': ORG_NAME})
@@ -185,7 +229,7 @@ def seed(api):
     menu_checks = {}
     for kind, title, content, public_route in [
         ('pages', PAGE_TITLE, page_content(), 'p'),
-        ('menus', MENU_TITLE, menu_content(), 'm'),
+        ('menus', MENU_TITLE, menu_draft, 'm'),
     ]:
         existing = unique(api.call(PREFIX + kind), lambda value: value.get('organization') == org_id and value.get('title') == title, title)
         if existing is None:

@@ -2237,6 +2237,7 @@ textarea::placeholder {
   border-radius: 25px;
   padding: 25px;
   overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .menu-preview > h2 {
   font-size: 30px;
@@ -2256,23 +2257,40 @@ textarea::placeholder {
   margin: 25px 0 15px;
 }
 .preview-dish {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   background: #fff;
   border: 1px solid #e5e6dc;
   border-radius: 17px;
   overflow: hidden;
-  margin-top: 12px;
 }
-.preview-dish > img {
+.preview-menu-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.preview-dish-photo {
+  aspect-ratio: 4/3;
+  overflow: hidden;
+  background: #ecece5;
+}
+.preview-dish-photo > img {
+  display: block;
   width: 100%;
-  aspect-ratio: 16/10;
+  height: 100%;
   object-fit: cover;
 }
-.preview-dish > div {
+.preview-dish-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   padding: 18px;
 }
 .preview-dish h4 {
   font-size: 17px;
   font-weight: 600;
+  line-height: 1.35;
 }
 .preview-dish p {
   font-size: 12px;
@@ -2283,7 +2301,32 @@ textarea::placeholder {
 .preview-dish strong {
   font-size: 16px;
   display: inline-block;
-  margin-right: 12px;
+  letter-spacing: -0.25px;
+  white-space: nowrap;
+}
+.preview-dish-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.preview-dish.unavailable {
+  opacity: 1;
+}
+.preview-dish.unavailable img {
+  opacity: 0.65;
+}
+.preview-dish .badge {
+  background: #fff0df;
+  color: #8d4b1d;
+}
+@container (min-width: 560px) {
+  .preview-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .menu-preview > small {
   display: block;

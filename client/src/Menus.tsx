@@ -640,26 +640,40 @@ export function Menus({
             {draft.categories?.map((c, i) => (
               <section key={i}>
                 <h3>{c[titleKey] || c.title || "Категория"}</h3>
-                {c.items.map((dish, j) => (
-                  <article className="preview-dish" key={j}>
-                    {dish.image_url.startsWith("https://") && (
-                      <img
-                        src={dish.image_url}
-                        alt={dish[titleKey] || dish.title}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                      />
-                    )}
-                    <div>
-                      <h4>{dish[titleKey] || dish.title || "Блюдо"}</h4>
-                      <p>{dish[descriptionKey] || dish.description}</p>
-                      <strong>{dish.price || "0"} сом</strong>
-                      {!dish.available && (
-                        <span className="badge">Нет в наличии</span>
+                <div className="preview-menu-grid">
+                  {c.items.map((dish, j) => (
+                    <article
+                      className={`preview-dish${dish.available ? "" : " unavailable"}`}
+                      key={j}
+                    >
+                      {dish.image_url.startsWith("https://") && (
+                        <div className="preview-dish-photo">
+                          <img
+                            src={dish.image_url}
+                            alt={dish[titleKey] || dish.title}
+                            width="800"
+                            height="600"
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
                       )}
-                    </div>
-                  </article>
-                ))}
+                      <div className="preview-dish-content">
+                        <h4>{dish[titleKey] || dish.title || "Блюдо"}</h4>
+                        {(dish[descriptionKey] || dish.description) && (
+                          <p>{dish[descriptionKey] || dish.description}</p>
+                        )}
+                        <div className="preview-dish-meta">
+                          <strong>{dish.price || "0"} сом</strong>
+                          {!dish.available && (
+                            <span className="badge">Нет в наличии</span>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
               </section>
             ))}
             <small>Создано с DEO TAP</small>
