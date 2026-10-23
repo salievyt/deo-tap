@@ -21,6 +21,7 @@ import { GettingStarted, Pricing } from "./LandingSections";
 import { Footer } from "./Footer";
 import { PilotOffer } from "./CommercialOffer";
 import { PaymentInstructions } from "./PaymentInstructions";
+const hostedLaunch = import.meta.env.VITE_HOSTED_SIWC === "1";
 const businesses = [
   {
     name: "Кафе и рестораны",
@@ -168,8 +169,14 @@ export function Landing() {
               <a className="button primary" href="#pilot">
                 Подключить свой бизнес <ArrowUpRight size={19} />
               </a>
-              <a className="text-link" href="#demo">
-                Увидеть в действии <ArrowRight size={18} />
+              <a
+                className="text-link"
+                href={hostedLaunch ? "/demo/menu" : "#demo"}
+                target={hostedLaunch ? "_blank" : undefined}
+                rel={hostedLaunch ? "noopener noreferrer" : undefined}
+              >
+                {hostedLaunch ? "Открыть демо меню" : "Увидеть в действии"}{" "}
+                <ArrowRight size={18} />
               </a>
             </div>
             <div className="ed-hero-note">

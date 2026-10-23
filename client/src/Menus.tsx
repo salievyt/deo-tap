@@ -11,8 +11,10 @@ import {
   Eye,
   UtensilsCrossed,
   Check,
+  Download,
 } from "lucide-react";
 import { api, type DigitalMenu, type MenuCategory, type MenuItem } from "./api";
+const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
 const blankItem = (): MenuItem => ({
   title: "",
   title_kg: "",
@@ -176,8 +178,10 @@ export function Menus({
       setDraft(result);
       setNotice(
         remove
-          ? "Меню снято с публикации. Метки с этим назначением покажут недоступную ссылку."
-          : "Меню опубликовано. Теперь его можно назначить NFC-метке.",
+          ? "Меню снято с публикации. Открытие по ссылке и QR теперь недоступно."
+          : hostedQr
+            ? "Меню опубликовано. Поделитесь ссылкой или скачайте QR для гостей."
+            : "Меню опубликовано. Поделитесь ссылкой с гостями.",
       );
       await refresh();
     } catch (e) {
@@ -263,14 +267,25 @@ export function Menus({
                 Редактировать <ArrowUpRight size={17} />
               </button>
               {m.published && (
-                <a
-                  className="text-link"
-                  target="_blank"
-                  rel="noreferrer"
-                  href={`/m/${m.slug}`}
-                >
-                  Открыть меню <ArrowUpRight size={17} />
-                </a>
+                <>
+                  <a
+                    className="text-link"
+                    target="_blank"
+                    rel="noreferrer"
+                    href={`/m/${m.slug}`}
+                  >
+                    Открыть меню <ArrowUpRight size={17} />
+                  </a>
+                  {hostedQr && (
+                    <a
+                      className="text-link"
+                      href={`/api/v1/menus/${m.id}/qr`}
+                      download={`deo-tap-menu-${m.id}.svg`}
+                    >
+                      Скачать QR <Download size={17} />
+                    </a>
+                  )}
+                </>
               )}
             </article>
           ))}
@@ -588,17 +603,28 @@ export function Menus({
                 ? "Сначала сохраните черновик. Изменения станут видны гостям после публикации."
                 : !manager
                   ? "Редактор сохраняет черновики, владелец или администратор публикует."
-                  : "Снятие с публикации отключит открытие этого меню через связанные метки."}
+                  : "Снятие с публикации отключит открытие этого меню по ссылке и QR."}
             </p>
             {draft.published && (
-              <a
-                className="text-link"
-                target="_blank"
-                rel="noreferrer"
-                href={`/m/${draft.slug}`}
-              >
-                Открыть опубликованное меню <ArrowUpRight size={17} />
-              </a>
+              <div className="editor-actions">
+                <a
+                  className="text-link"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={`/m/${draft.slug}`}
+                >
+                  Открыть опубликованное меню <ArrowUpRight size={17} />
+                </a>
+                {hostedQr && (
+                  <a
+                    className="text-link"
+                    href={`/api/v1/menus/${draft.id}/qr`}
+                    download={`deo-tap-menu-${draft.id}.svg`}
+                  >
+                    Скачать QR <Download size={17} />
+                  </a>
+                )}
+              </div>
             )}
           </fieldset>
         </form>

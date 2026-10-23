@@ -11,8 +11,10 @@ import {
   Save,
   Eye,
   ArrowLeft,
+  Download,
 } from "lucide-react";
 import { api, type DigitalPage, type PageBlock } from "./api";
+const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
 export function Pages({
   org,
   role,
@@ -144,8 +146,10 @@ export function Pages({
       setDirty(false);
       setNotice(
         remove
-          ? "Страница снята с публикации. Метки с этим назначением покажут недоступную ссылку."
-          : "Страница опубликована. Её можно назначить NFC-метке.",
+          ? "Страница снята с публикации. Открытие по ссылке и QR теперь недоступно."
+          : hostedQr
+            ? "Страница опубликована. Поделитесь ссылкой или скачайте QR для гостей."
+            : "Страница опубликована. Поделитесь ссылкой с клиентами.",
       );
       await load();
       await onChange();
@@ -230,14 +234,25 @@ export function Pages({
                 Редактировать <ArrowUpRight size={18} />
               </button>
               {p.published && (
-                <a
-                  className="text-link"
-                  href={`/p/${p.slug}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Открыть страницу <ArrowUpRight size={18} />
-                </a>
+                <>
+                  <a
+                    className="text-link"
+                    href={`/p/${p.slug}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Открыть страницу <ArrowUpRight size={18} />
+                  </a>
+                  {hostedQr && (
+                    <a
+                      className="text-link"
+                      href={`/api/v1/pages/${p.id}/qr`}
+                      download={`deo-tap-page-${p.id}.svg`}
+                    >
+                      Скачать QR <Download size={17} />
+                    </a>
+                  )}
+                </>
               )}
             </article>
           ))}
@@ -515,14 +530,25 @@ export function Pages({
                   : "Сохранение черновика не меняет уже опубликованную страницу."}
             </p>
             {saved?.published && (
-              <a
-                className="text-link"
-                target="_blank"
-                rel="noreferrer"
-                href={`/p/${saved.slug}`}
-              >
-                Открыть опубликованную страницу <ArrowUpRight size={17} />
-              </a>
+              <div className="editor-actions">
+                <a
+                  className="text-link"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={`/p/${saved.slug}`}
+                >
+                  Открыть опубликованную страницу <ArrowUpRight size={17} />
+                </a>
+                {hostedQr && (
+                  <a
+                    className="text-link"
+                    href={`/api/v1/pages/${saved.id}/qr`}
+                    download={`deo-tap-page-${saved.id}.svg`}
+                  >
+                    Скачать QR <Download size={17} />
+                  </a>
+                )}
+              </div>
             )}
           </fieldset>
         </form>
