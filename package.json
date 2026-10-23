@@ -1,0 +1,11 @@
+{
+  "name": "deo-tap-hosted",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate-artifact.mjs"
+  },
+  "dependencies": { "qrcode-generator": "^2.0.4" },
+  "devDependencies": { "esbuild": "^0.25.12" }
+}

@@ -1,0 +1,809 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowUpRight,
+  Waves,
+  LayoutDashboard,
+  ScanLine,
+  Building2,
+  Sun,
+  Moon,
+  LogOut,
+  Menu,
+  X,
+  Plus,
+  ShieldCheck,
+  QrCode,
+  ChevronRight,
+  RefreshCw,
+  Check,
+  CircleHelp,
+  FileText,
+  UtensilsCrossed,
+} from "lucide-react";
+import { api, type Session, type Organization, type Tag } from "./api";
+import "./styles.css";
+import { Auth } from "./Auth";
+import { HostedAuth } from "./HostedAuth";
+import { Pages } from "./Pages";
+import { Menus } from "./Menus";
+import { Landing } from "./Landing";
+import { TagTarget } from "./TagTarget";
+import { type DigitalPage, type DigitalMenu } from "./api";
+const hostedSiwc = import.meta.env.VITE_HOSTED_SIWC === "1";
+const labels: Record<Tag["status"], string> = {
+  active: "Активна",
+  draft: "Не активна",
+  suspended: "Заблокирована",
+  archived: "В архиве",
+};
+function Logo() {
+  return (
+    <a href="/" className="logo" aria-label="DEO TAP — главная">
+      <span className="logo-icon">
+        <Waves size={23} />
+      </span>
+      <span>
+        DEO<span className="logo-light"> TAP</span>
+      </span>
+    </a>
+  );
+}
+function App() {
+  const [session, setSession] = useState<Session | null>(null),
+    [boot, setBoot] = useState(true),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [orgs, setOrgs] = useState<Organization[]>([]),
+    [tags, setTags] = useState<Tag[]>([]),
+    [digitalPages, setDigitalPages] = useState<DigitalPage[]>([]),
+    [digitalMenus, setDigitalMenus] = useState<DigitalMenu[]>([]),
+    [editorDirty, setEditorDirty] = useState(false),
+    [org, setOrg] = useState(""),
+    [page, setPage] = useState("overview"),
+    [mobile, setMobile] = useState(false),
+    [search, setSearch] = useState(""),
+    [status, setStatus] = useState(""),
+    [modal, setModal] = useState<"org" | "tag" | Tag | null>(null),
+    [notice, setNotice] = useState("");
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("deo-theme") ?? "light",
+  );
+  useEffect(() => {
+    const dialog = document.querySelector<HTMLDialogElement>(".modal");
+    if (modal && dialog && !dialog.open) dialog.showModal();
+  }, [modal]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("deo-theme", theme);
+  }, [theme]);
+  async function load() {
+    const [o, t, p, m] = await Promise.all([
+      api<Organization[]>("organizations"),
+      api<Tag[]>("tags"),
+      api<DigitalPage[]>("pages"),
+      api<DigitalMenu[]>("menus"),
+    ]);
+    setOrgs(o);
+    setTags(t);
+    setDigitalPages(p);
+    setDigitalMenus(m);
+    setOrg((current) =>
+      o.some((x) => String(x.id) === current)
+        ? current
+        : String(o[0]?.id ?? ""),
+    );
+  }
+  useEffect(() => {
+    api<Session>("auth/session")
+      .then(async (s) => {
+        setSession(s);
+        if (s.authenticated) await load();
+      })
+      .catch((e) => setError(e.message))
+      .finally(() => setBoot(false));
+  }, []);
+  async function mutate(fn: () => Promise<unknown>, message: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await fn();
+      await load();
+      setModal(null);
+      setNotice(message);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const selected = tags.filter((t) => String(t.organization) === org),
+    active = selected.filter((t) => t.status === "active").length;
+  const shown = selected.filter(
+    (t) =>
+      (!status || t.status === status) &&
+      `${t.name} ${t.public_code}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  if (boot)
+    return (
+      <main className="auth-page" id="main">
+        <Logo />
+        <p role="status">Подключаем ваш кабинет…</p>
+      </main>
+    );
+  if (!session?.authenticated)
+    return hostedSiwc ? (
+      <HostedAuth />
+    ) : (
+      <Auth
+        onLogin={async (session) => {
+          setError("");
+          await load();
+          setSession(session);
+        }}
+      />
+    );
+  return (
+    <div className="workspace">
+      <aside className={mobile ? "sidebar opened" : "sidebar"}>
+        <div className="sidebar-top">
+          <Logo />
+          <button
+            className="icon-button mobile-only"
+            aria-label="Закрыть меню"
+            onClick={() => setMobile(false)}
+          >
+            <X />
+          </button>
+        </div>
+        <div className="workspace-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+        <label className="org-select">
+          <Building2 size={18} />
+          <select
+            aria-label="Текущая организация"
+            value={org}
+            onChange={(e) => {
+              if (
+                editorDirty &&
+                !window.confirm(
+                  "Сменить организацию? Несохранённые изменения будут потеряны.",
+                )
+              )
+                return;
+              setEditorDirty(false);
+              setOrg(e.target.value);
+            }}
+          >
+            {!orgs.length && <option value="">Нет организаций</option>}
+            {orgs.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <nav aria-label="Кабинет">
+          {[
+            ["overview", "Обзор", LayoutDashboard],
+            ["tags", "NFC и QR", ScanLine],
+            ["pages", "Страницы", FileText],
+            ["menus", "Меню", UtensilsCrossed],
+            ["organizations", "Организации", Building2],
+          ].map(([id, title, Icon]) => {
+            const I = Icon as typeof Waves;
+            return (
+              <button
+                key={String(id)}
+                aria-current={page === id ? "page" : undefined}
+                className={page === id ? "nav-item selected" : "nav-item"}
+                onClick={() => {
+                  if (
+                    editorDirty &&
+                    !window.confirm(
+                      "Выйти из редактора? Несохранённые изменения будут потеряны.",
+                    )
+                  )
+                    return;
+                  setEditorDirty(false);
+                  setPage(String(id));
+                  setMobile(false);
+                  setError("");
+                }}
+              >
+                <I size={19} />
+                {String(title)}
+                {id === "tags" && <span>{selected.length}</span>}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-note">
+            <CircleHelp size={20} />
+            <strong>Всё начинается с касания</strong>
+            <p>Страницы, меню и ссылки вашего бизнеса — в одном месте.</p>
+          </div>
+          <button
+            className="nav-item"
+            onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+          >
+            {theme === "light" ? <Moon size={19} /> : <Sun size={19} />}{" "}
+            {theme === "light" ? "Тёмная тема" : "Светлая тема"}
+          </button>
+          {hostedSiwc ? (
+            <a
+              className="nav-item"
+              href="/signout-with-chatgpt?return_to=/"
+              target="_top"
+            >
+              <LogOut size={19} />
+              Выйти
+            </a>
+          ) : (
+            <button
+              className="nav-item"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await api("auth/logout", "POST");
+                  setSession(null);
+                  setOrgs([]);
+                  setTags([]);
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <LogOut size={19} />
+              Выйти
+            </button>
+          )}
+          <div className="profile">
+            <span>{session.username.slice(0, 2).toUpperCase()}</span>
+            <div>
+              <strong>{session.username}</strong>
+              <small>
+                {session.is_staff ? "Сотрудник DEO TAP" : "Кабинет бизнеса"}
+              </small>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <main className="work-main" id="main">
+        <div className="topbar">
+          <button
+            className="icon-button mobile-only"
+            aria-label="Открыть меню"
+            onClick={() => setMobile(true)}
+          >
+            <Menu />
+          </button>
+          <span>
+            Рабочее пространство <ChevronRight size={14} />{" "}
+            {page === "overview"
+              ? "Обзор"
+              : page === "tags"
+                ? "NFC и QR"
+                : page === "pages"
+                  ? "Страницы"
+                  : page === "menus"
+                    ? "Меню"
+                    : "Организации"}
+          </span>
+          <span className="connection">
+            <i /> Подключено к DEO TAP
+          </span>
+        </div>
+        <header className="work-heading">
+          <div>
+            <span className="eyebrow">ВАШ БИЗНЕС НА СВЯЗИ</span>
+            <h1>
+              {page === "overview"
+                ? "Всё под контролем."
+                : page === "tags"
+                  ? "NFC и QR"
+                  : page === "pages"
+                    ? "Цифровые страницы"
+                    : page === "menus"
+                      ? "Электронное меню"
+                      : "Мои организации"}
+            </h1>
+            <p>
+              {page === "overview"
+                ? "Метки, ссылки и ваше рабочее пространство."
+                : page === "tags"
+                  ? "Одна постоянная ссылка. Назначение выбираете вы."
+                  : page === "pages"
+                    ? "Страница вашего бизнеса — всё важное для гостей."
+                    : page === "menus"
+                      ? "Любимые блюда гостей — на расстоянии одного касания."
+                      : "Отдельное пространство для каждого бизнеса."}
+            </p>
+          </div>
+          {page !== "pages" && page !== "menus" && (
+            <button
+              className="button dark"
+              onClick={() => {
+                setError("");
+                setModal(page === "organizations" || !org ? "org" : "tag");
+              }}
+              disabled={page !== "organizations" && !!org && !session.is_staff}
+            >
+              <Plus size={18} />
+              {page === "organizations" || !org
+                ? "Создать организацию"
+                : "Добавить метку"}
+            </button>
+          )}
+        </header>
+        {error && (
+          <div className="error" role="alert">
+            {error}
+            <button
+              className="text-link"
+              onClick={() => {
+                setError("");
+                setBusy(true);
+                load()
+                  .catch((e) => setError(e.message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Повторить
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div className="success" role="status">
+            <Check size={18} />
+            {notice}
+          </div>
+        )}
+        {page === "menus" &&
+          (org ? (
+            <Menus
+              key={org}
+              org={Number(org)}
+              role={orgs.find((o) => String(o.id) === org)?.role ?? "editor"}
+              onChange={load}
+              onDirty={setEditorDirty}
+            />
+          ) : (
+            <section className="cell empty">
+              <Building2 size={36} />
+              <h2>Сначала создайте организацию</h2>
+              <button className="button dark" onClick={() => setModal("org")}>
+                Создать организацию
+              </button>
+            </section>
+          ))}
+        {page === "pages" &&
+          (org ? (
+            <Pages
+              key={org}
+              org={Number(org)}
+              role={orgs.find((o) => String(o.id) === org)?.role ?? "editor"}
+              onChange={load}
+              onDirty={setEditorDirty}
+            />
+          ) : (
+            <section className="cell empty">
+              <Building2 size={36} />
+              <h2>Сначала создайте организацию</h2>
+              <button className="button dark" onClick={() => setModal("org")}>
+                Создать организацию
+              </button>
+            </section>
+          ))}
+        {page === "overview" && (
+          <div className="bento">
+            <section className="cell lead-cell">
+              <span className="eyebrow">ВАШЕ ПРОСТРАНСТВО</span>
+              <h2>
+                {orgs.find((o) => String(o.id) === org)?.name ??
+                  "Давайте знакомиться."}
+              </h2>
+              <p>
+                {org
+                  ? "Соединяйте офлайн и онлайн. Управляйте каждой точкой контакта с гостями."
+                  : "Создайте организацию для страниц и меню вашего бизнеса."}
+              </p>
+              <button
+                className="button dark"
+                onClick={() => (org ? setPage("tags") : setModal("org"))}
+              >
+                {org ? "Управлять метками" : "Создать организацию"}
+                <ArrowUpRight size={18} />
+              </button>
+              <Waves className="lead-art" size={160} />
+              <small>DEO TAP / CONNECT YOUR BUSINESS</small>
+            </section>
+            <section className="cell metric">
+              <span className="cell-label">
+                Всего меток <ScanLine size={19} />
+              </span>
+              <strong>{selected.length.toString().padStart(2, "0")}</strong>
+              <p>В текущей организации</p>
+            </section>
+            <section className="cell metric">
+              <span className="cell-label">
+                Активные метки <span className="live-dot" />
+              </span>
+              <strong>{active.toString().padStart(2, "0")}</strong>
+              <p>Готовы открывать ссылки</p>
+            </section>
+            <section className="cell tags-summary">
+              <div className="cell-title">
+                <h2>Ваши метки</h2>
+                <button className="text-link" onClick={() => setPage("tags")}>
+                  Все метки <ArrowUpRight size={17} />
+                </button>
+              </div>
+              {selected.length ? (
+                selected.slice(0, 2).map((t) => (
+                  <button
+                    className="summary-row"
+                    key={t.id}
+                    onClick={() => {
+                      setError("");
+                      setModal(t);
+                    }}
+                  >
+                    <span className="tag-icon">
+                      <Waves size={20} />
+                    </span>
+                    <span>
+                      <strong>{t.name}</strong>
+                      <small>{labels[t.status]}</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
+                ))
+              ) : (
+                <div className="empty compact">
+                  <ScanLine size={30} />
+                  <h3>Здесь появятся ваши метки</h3>
+                  <p>
+                    Физические NFC-изделия не входят в цифровой пилот. Начните
+                    со страницы или меню.
+                  </p>
+                </div>
+              )}
+            </section>
+            <section className="cell qr-cell">
+              <QrCode size={34} />
+              <h2>
+                Два способа.
+                <br />
+                Одна ссылка.
+              </h2>
+              <p>
+                Скачивайте QR для каждой метки — гости смогут открыть её камерой
+                телефона.
+              </p>
+              <button className="text-link" onClick={() => setPage("tags")}>
+                Открыть метки <ArrowUpRight size={18} />
+              </button>
+            </section>
+            <section className="cell status-cell">
+              <ShieldCheck size={24} />
+              <div>
+                <h2>Ссылка остаётся с вами</h2>
+                <p>Смена назначения не требует перезаписи NFC.</p>
+              </div>
+              <span className="small-pill">NFC + QR</span>
+            </section>
+          </div>
+        )}
+        {page === "tags" && (
+          <section className="data-panel">
+            <div className="filters">
+              <label>
+                Поиск метки
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Название или код"
+                />
+              </label>
+              <label>
+                Статус
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="">Все статусы</option>
+                  {Object.entries(labels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(search || status) && (
+                <button
+                  className="text-link"
+                  onClick={() => {
+                    setSearch("");
+                    setStatus("");
+                  }}
+                >
+                  Сбросить
+                </button>
+              )}
+            </div>
+            {!session.is_staff && (
+              <p className="helper">
+                Физические NFC-изделия не входят в цифровой пилот. Для запуска
+                используйте страницы, меню, ссылки и QR.
+              </p>
+            )}
+            {shown.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Метка</th>
+                      <th>Назначение</th>
+                      <th>Статус</th>
+                      <th>Действия</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <strong>{t.name}</strong>
+                          <small>{t.public_code}</small>
+                        </td>
+                        <td>
+                          <a
+                            className="destination"
+                            href={
+                              t.target_menu
+                                ? `/m/${digitalMenus.find((m) => m.id === t.target_menu)?.slug ?? ""}`
+                                : t.target_page
+                                  ? `/p/${digitalPages.find((p) => p.id === t.target_page)?.slug ?? ""}`
+                                  : t.target_url
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t.target_menu
+                              ? (digitalMenus.find(
+                                  (m) => m.id === t.target_menu,
+                                )?.title ?? "Электронное меню")
+                              : t.target_page
+                                ? (digitalPages.find(
+                                    (p) => p.id === t.target_page,
+                                  )?.title ?? "Цифровая страница")
+                                : t.target_url}
+                            <ArrowUpRight size={14} />
+                          </a>
+                        </td>
+                        <td>
+                          <span className={`badge ${t.status}`}>
+                            {labels[t.status]}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            className="text-link"
+                            onClick={() => {
+                              setError("");
+                              setModal(t);
+                            }}
+                          >
+                            Настроить <ArrowUpRight size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty">
+                <ScanLine size={38} />
+                <h2>
+                  {selected.length ? "Ничего не найдено" : "Пока нет меток"}
+                </h2>
+                <p>
+                  {selected.length
+                    ? "Попробуйте изменить поиск или сбросить фильтры."
+                    : "Зарегистрируйте изделие, чтобы управлять его назначением."}
+                </p>
+              </div>
+            )}
+          </section>
+        )}
+        {page === "organizations" && (
+          <div className="organization-grid">
+            {orgs.map((o) => (
+              <section className="cell organization-cell" key={o.id}>
+                <Building2 size={26} />
+                <h2>{o.name}</h2>
+                <p>
+                  {tags.filter((t) => t.organization === o.id).length} меток
+                </p>
+                <button
+                  className="text-link"
+                  onClick={() => {
+                    setOrg(String(o.id));
+                    setPage("overview");
+                  }}
+                >
+                  Открыть пространство <ArrowUpRight size={18} />
+                </button>
+              </section>
+            ))}
+            {!orgs.length && (
+              <section className="cell empty">
+                <Building2 size={36} />
+                <h2>Добавьте свой бизнес</h2>
+                <p>Начните с названия организации.</p>
+                <button className="button dark" onClick={() => setModal("org")}>
+                  Создать организацию
+                </button>
+              </section>
+            )}
+          </div>
+        )}
+        <div className="workspace-footer">
+          <span>DEO TAP · пространство возможностей</span>
+          <span>DEO-CORE</span>
+        </div>
+      </main>
+      {modal && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setModal(null);
+          }}
+        >
+          <dialog
+            className="modal"
+            aria-labelledby="modal-title"
+            onCancel={(e) => {
+              e.preventDefault();
+              if (!busy) setModal(null);
+            }}
+          >
+            <div className="cell-title">
+              <h2 id="modal-title">
+                {modal === "org"
+                  ? "Новая организация"
+                  : modal === "tag"
+                    ? "Новая NFC-метка"
+                    : "Настройка метки"}
+              </h2>
+              <button
+                className="icon-button"
+                disabled={busy}
+                aria-label="Закрыть"
+                onClick={() => setModal(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            {error && (
+              <div className="error" role="alert">
+                {error}
+              </div>
+            )}
+            <form
+              key={typeof modal === "object" ? modal.id : modal}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const raw = Object.fromEntries(new FormData(e.currentTarget));
+                const data =
+                  modal === "org"
+                    ? raw
+                    : {
+                        ...raw,
+                        target_menu: raw.target_menu
+                          ? Number(raw.target_menu)
+                          : null,
+                        target_page: raw.target_page
+                          ? Number(raw.target_page)
+                          : null,
+                      };
+                mutate(
+                  () =>
+                    modal === "org"
+                      ? api("organizations", "POST", data)
+                      : modal === "tag"
+                        ? api("tags", "POST", {
+                            ...data,
+                            organization: Number(org),
+                          })
+                        : api(`tags/${modal.id}`, "PATCH", data),
+                  "Изменения сохранены.",
+                );
+              }}
+            >
+              <label>
+                {modal === "org" ? "Название организации" : "Название метки"}
+                <input
+                  autoFocus
+                  name="name"
+                  required
+                  maxLength={200}
+                  defaultValue={typeof modal === "object" ? modal.name : ""}
+                />
+              </label>
+              {modal !== "org" && (
+                <TagTarget
+                  menus={digitalMenus.filter(
+                    (m) => m.organization === Number(org),
+                  )}
+                  pages={digitalPages.filter(
+                    (p) => p.organization === Number(org),
+                  )}
+                  tag={typeof modal === "object" ? modal : undefined}
+                />
+              )}
+              <button className="button primary" disabled={busy}>
+                {busy ? (
+                  <RefreshCw size={18} className="spin" />
+                ) : (
+                  <Check size={18} />
+                )}{" "}
+                {busy ? "Сохраняем…" : "Сохранить"}
+              </button>
+            </form>
+            {typeof modal === "object" && (
+              <div className="tag-actions">
+                <span className={`badge ${modal.status}`}>
+                  {labels[modal.status]}
+                </span>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    mutate(
+                      () =>
+                        api(
+                          `tags/${modal.id}/${modal.status === "active" ? "suspend" : "activate"}`,
+                          "POST",
+                        ),
+                      modal.status === "active"
+                        ? "Метка заблокирована."
+                        : "Метка активирована.",
+                    )
+                  }
+                >
+                  {modal.status === "active" ? "Заблокировать" : "Активировать"}
+                </button>
+                <a
+                  className="button secondary"
+                  href={`/api/v1/tags/${modal.id}/qr`}
+                  download={`deo-tap-${modal.public_code}.svg`}
+                >
+                  <QrCode size={17} />
+                  Скачать QR
+                </a>
+              </div>
+            )}
+          </dialog>
+        </div>
+      )}
+    </div>
+  );
+}
+const dashboard = location.pathname.startsWith("/app");
+if (!dashboard) document.documentElement.dataset.theme = "light";
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <a className="skip-link" href="#main">
+      К содержимому
+    </a>
+    {dashboard ? <App /> : <Landing />}
+  </React.StrictMode>,
+);

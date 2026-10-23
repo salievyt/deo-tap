@@ -1,0 +1,10 @@
+node_modules/
+dist/
+client/dist/
+client/node_modules/
+client/*.tsbuildinfo
+.sites-runtime/
+.env
+.env.*
+!.env.example
+outputs/

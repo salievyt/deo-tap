@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { handleApi, priceToCents } from './api.js';
+
+// Explicit local test adapter. No such fallback is enabled in the hosted Worker.
+class LocalD1 {
+  constructor() {
+    this.sqlite = new DatabaseSync(':memory:');
+    this.sqlite.exec('PRAGMA foreign_keys=ON;');
+    this.sqlite.exec(readFileSync(new URL('../drizzle/0000_exotic_nitro.sql', import.meta.url), 'utf8'));
+  }
+  prepare(sql) {
+    const db = this;
+    return {
+      sql, values: [],
+      bind(...values) { this.values = values; return this; },
+      async first() { return db.sqlite.prepare(sql).get(...this.values) ?? null; },
+      async all() { return {results: db.sqlite.prepare(sql).all(...this.values), success: true}; },
+      async run() { const result = db.sqlite.prepare(sql).run(...this.values); return {success: true, meta: {changes: result.changes}}; },
+    };
+  }
+  async batch(statements) {
+    this.sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      this.sqlite.exec('COMMIT');
+      return results;
+    } catch (error) { this.sqlite.exec('ROLLBACK'); throw error; }
+  }
+}
+class Client {
+  constructor(db, user = 'business-one', email = 'business@example.net') { this.env = {DB: db}; this.user = user; this.email = email; this.cookie = ''; }
+  async request(path, method = 'GET', body, extra = {}) {
+    const headers = {'Content-Type': 'application/json', ...(this.user ? {'oai-authenticated-user-id': this.user, 'oai-authenticated-user-email': this.email} : {}), ...(this.cookie ? {'Cookie': this.cookie, 'X-CSRFToken': this.cookie.split('=')[1]} : {}), 'Origin': 'https://deo.test', ...extra};
+    for (const [name, value] of Object.entries(headers)) if (value === null) delete headers[name];
+    const response = await handleApi(new Request(`https://deo.test${path}`, {method, headers, ...(body !== undefined ? {body: JSON.stringify(body)} : {})}), this.env);
+    if (response?.headers.has('set-cookie')) this.cookie = response.headers.get('set-cookie').split(';')[0];
+    return response;
+  }
+  async session() { return (await this.request('/api/v1/auth/session')).json(); }
+  async createOrg(name = 'Пилотное кафе') {
+    await this.session();
+    const result = await this.request('/api/v1/organizations', 'POST', {name});
+    assert.equal(result.status, 201, await result.clone().text());
+    return result.json();
+  }
+  async createPage(org, title = 'Кафе') {
+    const response = await this.request('/api/v1/pages', 'POST', {organization: org.id, title, blocks: [{kind: 'link', title: 'Сайт', value: 'https://example.net'}]});
+    assert.equal(response.status, 201, await response.clone().text());
+    return response.json();
+  }
+}
+const dish = (price = '199.29') => ({title: 'Блюдо', title_kg: 'Тамак', title_en: 'Dish', description: 'Описание', price, image_url: '', available: true});
+const menuData = org => ({organization: org.id, title: 'Меню', title_en: 'Menu', categories: [{title: 'Основное', title_en: 'Main', items: [dish()]}]});
+
+test('only dispatch identity authenticates; old passwords do not fake authentication', async () => {
+  const db = new LocalD1(), anonymous = new Client(db, null);
+  assert.equal((await anonymous.session()).authenticated, false);
+  assert.equal((await anonymous.request('/api/v1/organizations?user_id=business-one', 'GET', undefined, {'x-user-id': 'business-one'})).status, 401);
+  assert.equal((await anonymous.request('/api/v1/auth/login', 'POST', {username: 'admin', password: 'anything'})).status, 409);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+  const owner = new Client(db, 'owner', 'salievyt@gmail.com');
+  const session = await owner.session();
+  assert.equal(session.auth_mode, 'chatgpt');
+  assert.equal(session.is_staff, true);
+  assert.match(session.sign_in_url, /return_to=/);
+  assert.equal((await new Client(db, 'pretender', '').session()).authenticated, false);
+});
+
+test('CSRF requires both same-origin and matching server-issued cookie/header', async () => {
+  const db = new LocalD1(), user = new Client(db);
+  await user.session();
+  const data = {name: 'Организация'};
+  for (const headers of [{'Origin': null}, {'Origin': 'https://evil.example'}, {'X-CSRFToken': null}, {'Cookie': null}, {'X-CSRFToken': 'x'.repeat(43)}]) {
+    assert.equal((await user.request('/api/v1/organizations', 'POST', data, headers)).status, 403);
+  }
+  assert.equal((await user.request('/api/v1/organizations', 'POST', data)).status, 201);
+  const response = await user.request('/api/v1/auth/session');
+  assert.match(response.headers.get('set-cookie'), /Secure; SameSite=Strict/);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+});
+
+test('tenant isolation applies to listing, resources, mutation and QR', async () => {
+  const db = new LocalD1(), one = new Client(db), two = new Client(db, 'other', 'other@example.net');
+  const org = await one.createOrg(), page = await one.createPage(org);
+  await two.session();
+  assert.deepEqual(await (await two.request('/api/v1/organizations')).json(), []);
+  assert.deepEqual(await (await two.request('/api/v1/pages')).json(), []);
+  for (const [path, method, body] of [[`/api/v1/pages/${page.id}`, 'GET'], [`/api/v1/pages/${page.id}`, 'PATCH', {title: 'stolen'}], [`/api/v1/pages/${page.id}/publish`, 'POST'], [`/api/v1/organizations/${org.id}`, 'GET']]) {
+    assert.equal((await two.request(path, method, body)).status, 404);
+  }
+  assert.equal((await two.request('/api/v1/pages', 'POST', {organization: org.id, title: 'stolen'})).status, 404);
+});
+
+test('roles enforce editor restrictions and protect owner/admin grants', async () => {
+  const db = new LocalD1(), owner = new Client(db), editor = new Client(db, 'editor', 'editor@example.net'), admin = new Client(db, 'admin', 'admin@example.net');
+  const org = await owner.createOrg(), page = await owner.createPage(org);
+  await editor.session(); await admin.session();
+  const members = `/api/v1/organizations/${org.id}/members`;
+  assert.equal((await owner.request(members, 'POST', {email: editor.email, role: 'editor'})).status, 201);
+  assert.equal((await owner.request(members, 'POST', {email: admin.email, role: 'admin'})).status, 201);
+  assert.equal((await editor.request(`/api/v1/pages/${page.id}`, 'PATCH', {title: 'Редактор изменил'})).status, 200);
+  assert.equal((await editor.request(`/api/v1/pages/${page.id}/publish`, 'POST')).status, 403);
+  assert.equal((await editor.request('/api/v1/pages', 'POST', {organization: org.id, title: 'Новая'})).status, 403);
+  assert.equal((await admin.request(`/api/v1/pages/${page.id}/publish`, 'POST')).status, 200);
+  assert.equal((await admin.request(members, 'POST', {email: owner.email, role: 'editor'})).status, 403);
+  assert.equal((await admin.request(members, 'POST', {email: editor.email, role: 'admin'})).status, 403);
+});
+
+test('page publishing freezes a safe public snapshot until republished', async () => {
+  const db = new LocalD1(), user = new Client(db), visitor = new Client(db, null);
+  const org = await user.createOrg(), page = await user.createPage(org, '<script>alert("x")</script>');
+  assert.equal((await visitor.request(`/p/${page.slug}`)).status, 404);
+  assert.equal((await user.request(`/api/v1/pages/${page.id}/publish`, 'POST')).status, 200);
+  const response = await visitor.request(`/p/${page.slug}`), original = await response.text();
+  assert.match(original, /&lt;script&gt;/);
+  assert.doesNotMatch(original, /<script>/);
+  assert.match(response.headers.get('content-security-policy'), /default-src 'none'/);
+  await user.request(`/api/v1/pages/${page.id}`, 'PATCH', {title: 'Черновик'});
+  assert.equal(await (await visitor.request(`/p/${page.slug}`)).text(), original);
+  await user.request(`/api/v1/pages/${page.id}/publish`, 'POST');
+  assert.match(await (await visitor.request(`/p/${page.slug}`)).text(), /Черновик/);
+  assert.equal((await user.request(`/api/v1/pages/${page.id}`, 'PATCH', {blocks: [{kind: 'link', title: 'XSS', value: 'javascript:alert(1)'}]})).status, 400);
+  assert.equal((await user.request(`/api/v1/pages/${page.id}`, 'PATCH', {logo_url: 'data:image/svg+xml,test'})).status, 400);
+  await user.request(`/api/v1/pages/${page.id}/unpublish`, 'POST');
+  assert.equal((await visitor.request(`/p/${page.slug}`)).status, 404);
+});
+
+test('menu stores exact cents, localizes, validates limits and preserves snapshots', async () => {
+  const db = new LocalD1(), user = new Client(db), visitor = new Client(db, null), org = await user.createOrg();
+  const response = await user.request('/api/v1/menus', 'POST', menuData(org));
+  assert.equal(response.status, 201, await response.clone().text());
+  const menu = await response.json();
+  assert.equal(menu.categories[0].items[0].price, '199.29');
+  assert.equal(JSON.parse(db.sqlite.prepare('SELECT draft_json FROM menus WHERE id=?').get(menu.id).draft_json).categories[0].items[0].price_cents, 19929);
+  assert.equal((await user.request(`/api/v1/menus/${menu.id}/publish`, 'POST')).status, 200);
+  let publicResponse = await visitor.request(`/m/${menu.slug}?lang=en`);
+  assert.match(await publicResponse.text(), /<html lang="en">.*Menu.*Dish.*199.29 KGS/s);
+  await user.request(`/api/v1/menus/${menu.id}`, 'PATCH', {categories: [{title: 'Новое', items: [dish('0.29')]}]});
+  assert.match(await (await visitor.request(`/m/${menu.slug}`)).text(), /199.29/);
+  assert.equal((await user.request(`/api/v1/menus/${menu.id}/publish`, 'POST')).status, 200);
+  assert.match(await (await visitor.request(`/m/${menu.slug}?lang=kg`)).text(), /<html lang="ky">.*0.29/s);
+  const invalid = {...menuData(org), categories: [{title: 'Ошибка', items: [dish('12.123')]}]};
+  assert.equal((await user.request('/api/v1/menus', 'POST', invalid)).status, 400);
+  assert.equal((await user.request(`/api/v1/menus/${menu.id}`, 'PATCH', {categories: Array.from({length: 4}, () => ({title: 'Большое', items: Array.from({length: 100}, () => dish())}))})).status, 400);
+  for (const value of ['-1', 'NaN', '1e3', '10000000000', '0.001', '', null]) assert.throws(() => priceToCents(value));
+  assert.equal(priceToCents('9999999999.99'), 999999999999);
+  assert.equal(priceToCents('0.29'), 29);
+});
+
+test('physical tags require staff and valid own target; lifecycle and QR work', async () => {
+  const db = new LocalD1(), owner = new Client(db), staff = new Client(db, 'deo-owner', 'salievyt@gmail.com'), foreign = new Client(db, 'foreign', 'foreign@example.net'), visitor = new Client(db, null);
+  const org = await owner.createOrg(), page = await owner.createPage(org);
+  await staff.session();
+  await owner.request(`/api/v1/organizations/${org.id}/members`, 'POST', {email: staff.email, role: 'admin'});
+  const data = {organization: org.id, name: 'Стойка', target_page: page.id};
+  assert.equal((await owner.request('/api/v1/tags', 'POST', {...data, is_staff: true})).status, 403);
+  assert.equal((await staff.request('/api/v1/tags', 'POST', data)).status, 400);
+  await owner.request(`/api/v1/pages/${page.id}/publish`, 'POST');
+  const response = await staff.request('/api/v1/tags', 'POST', data);
+  assert.equal(response.status, 201, await response.clone().text());
+  const tag = await response.json(), route = `/t/${tag.public_code}`;
+  assert.equal((await visitor.request(route)).status, 404);
+  await owner.request(`/api/v1/tags/${tag.id}/activate`, 'POST');
+  let redirect = await visitor.request(route);
+  assert.equal(redirect.status, 302); assert.equal(redirect.headers.get('location'), `/p/${page.slug}`);
+  assert.equal(redirect.headers.get('cache-control'), 'no-store');
+  const qr = await owner.request(`/api/v1/tags/${tag.id}/qr`);
+  assert.match(qr.headers.get('content-type'), /image\/svg\+xml/); assert.match(await qr.text(), /<svg/);
+  await foreign.session();
+  assert.equal((await foreign.request(`/api/v1/tags/${tag.id}/qr`)).status, 404);
+  assert.equal((await foreign.request(`/api/v1/tags/${tag.id}`, 'PATCH', {name: 'stolen'})).status, 404);
+  await owner.request(`/api/v1/tags/${tag.id}`, 'PATCH', {target_page: null, target_url: 'https://example.net/next'});
+  redirect = await visitor.request(route); assert.equal(redirect.headers.get('location'), 'https://example.net/next');
+  await owner.request(`/api/v1/tags/${tag.id}/suspend`, 'POST');
+  assert.equal((await visitor.request(route)).status, 404);
+  assert.ok(db.sqlite.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE organization_id=?').get(org.id).n >= 7);
+});
+
+test('cross-organization targets and transfers are rejected even for the same owner', async () => {
+  const db = new LocalD1(), staff = new Client(db, 'deo-owner', 'salievyt@gmail.com');
+  const one = await staff.createOrg('One'), two = await staff.createOrg('Two'), page = await staff.createPage(two);
+  await staff.request(`/api/v1/pages/${page.id}/publish`, 'POST');
+  assert.equal((await staff.request('/api/v1/tags', 'POST', {organization: one.id, name: 'Cross target', target_page: page.id})).status, 400);
+  const tag = await (await staff.request('/api/v1/tags', 'POST', {organization: one.id, name: 'Tag', target_url: 'https://example.net'})).json();
+  assert.equal((await staff.request(`/api/v1/tags/${tag.id}`, 'PATCH', {organization: two.id})).status, 400);
+  assert.equal((await staff.request(`/api/v1/pages/${page.id}`, 'PATCH', {organization: one.id})).status, 400);
+  assert.throws(() => db.sqlite.prepare('UPDATE tags SET target_page=? WHERE id=?').run(page.id, tag.id), /constraint/i);
+});
+
+test('database rate limit survives new clients and rejects writes before mutation', async () => {
+  const db = new LocalD1(), user = new Client(db);
+  await user.createOrg();
+  db.sqlite.exec('UPDATE rate_limits SET attempts=600');
+  const fresh = new Client(db); await fresh.session();
+  const response = await fresh.request('/api/v1/organizations', 'POST', {name: 'Rejected'});
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get('retry-after')) > 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM organizations').get().n, 1);
+});
+
+test('health checks fail closed without exposing storage details', async () => {
+  const request = path => new Request(`https://deo.test${path}`);
+  assert.equal((await handleApi(request('/healthz'), {})).status, 200);
+  assert.equal((await handleApi(request('/readyz'), {})).status, 503);
+  const broken = {DB: {prepare() { throw new Error('private storage connection token'); }}};
+  const response = await handleApi(request('/readyz'), broken);
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), /private storage/);
+  assert.equal(await handleApi(request('/'), {}), null);
+});
