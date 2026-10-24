@@ -22,7 +22,7 @@ export default {
       const url = new URL(request.url);
       if (!['GET','HEAD'].includes(request.method)) return security(new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}}));
       let asset = assets[url.pathname];
-      if (!asset && (url.pathname === '/' || url.pathname === '/app' || url.pathname.startsWith('/app/'))) asset = assets['/index.html'];
+      if (!asset && (url.pathname === '/' || url.pathname === '/privacy' || url.pathname === '/app' || url.pathname.startsWith('/app/'))) asset = assets['/index.html'];
       if (!asset) return security(new Response('Страница не найдена',{status:404}));
       const bytes = Uint8Array.from(atob(asset.data), c => c.charCodeAt(0));
       const isHtml = asset.type.startsWith('text/html');

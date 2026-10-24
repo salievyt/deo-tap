@@ -22,4 +22,19 @@ assert.equal(
   `${pathToFileURL(workerPath)} must export default.fetch`,
 );
 
-console.log("Artifact is valid ESM and exports default.fetch");
+for (const path of ["/", "/app", "/privacy"]) {
+  for (const method of ["GET", "HEAD"]) {
+    const response = await workerModule.default.fetch(
+      new Request(`https://tap.deo-core.codes${path}`, { method }),
+      {},
+      {},
+    );
+    assert.equal(response.status, 200, `${method} ${path} must serve the application`);
+    assert.match(response.headers.get("content-type"), /^text\/html/);
+    if (method === "HEAD") assert.equal(await response.text(), "");
+  }
+}
+const missing = await workerModule.default.fetch(new Request("https://tap.deo-core.codes/not-a-page"), {}, {});
+assert.equal(missing.status, 404, "Unknown routes must remain 404");
+
+console.log("Artifact is valid ESM; public application routes serve GET and HEAD");
