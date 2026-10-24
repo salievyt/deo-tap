@@ -1,4 +1,5 @@
 import qrcode from 'qrcode-generator';
+import { appIdentity, appSessionData, handleAppAuth } from './auth.js';
 
 // This module runs behind Sites dispatch, which owns and overwrites oai-authenticated-*.
 // No query/body/local-storage identity is accepted. The Django source remains independent.
@@ -259,7 +260,8 @@ async function organizationsApi(request, db, user, route) {
       const data = await payload(request), email = text(data.email, 'Email', 254, true).toLowerCase();
       if (!['admin', 'editor'].includes(data.role) || (data.role === 'admin' && org.role !== 'owner')) fail(403, 'Владелец может назначить администратора; администратор — редактора.');
       const matches = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).all();
-      if (matches.results.length !== 1) fail(400, 'Сотрудник должен сначала войти на сайт через ChatGPT.');
+      if (matches.results.length === 0) fail(400, 'Сотрудник должен сначала войти на сайт.');
+      if (matches.results.length !== 1) fail(409, 'Email используется в нескольких аккаунтах. Для выбора сотрудника обратитесь в DEO TAP.');
       const target = matches.results[0];
       if (target.id === SERVICE_ID) fail(403, 'Служебную учётную запись нельзя добавлять в клиентские организации.');
       const existing = await db.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?').bind(org.id, target.id).first();
@@ -433,7 +435,8 @@ export async function handleApi(request, env) {
       return request.method === 'HEAD' ? new Response(null, result) : result;
     }
     const route = path.slice(internalMatch ? '/internal/v1/'.length : '/api/v1/'.length).split('/').filter(Boolean);
-    const user = internalMatch ? serviceUser : identity(request);
+    const dispatchUser = internalMatch ? null : identity(request);
+    const user = internalMatch ? serviceUser : dispatchUser || await appIdentity(request, env);
     if (internalMatch) {
       if (!['GET', 'HEAD', 'POST', 'PATCH', 'OPTIONS'].includes(request.method)) fail(405, 'Метод не поддерживается.');
       if (!['organizations', 'pages', 'menus', 'session'].includes(route[0]) || (route[0] === 'organizations' && route.length > 1 && !(route.length === 2 && /^\d+$/.test(route[1])))) fail(403, 'Операция недоступна служебному каналу.');
@@ -459,10 +462,15 @@ export async function handleApi(request, env) {
     if (route.join('/') === 'auth/session' && ['GET', 'HEAD'].includes(request.method)) {
       if (user) await ensureUser(db, user);
       const token = /^[A-Za-z0-9_-]{43}$/.test(cookie(request, 'csrftoken')) ? cookie(request, 'csrftoken') : randomCode(32);
-      return json({authenticated: !!user, username: user?.email || '', is_staff: !!user?.is_staff, auth_mode: 'chatgpt', sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F'}, 200, {'Set-Cookie': `csrftoken=${token}; Path=/; Secure; SameSite=Strict; Max-Age=1209600`});
+      const session = user?.auth_mode === 'app' ? appSessionData(user) : {authenticated: !!user, username: user?.email || '', is_staff: !!user?.is_staff, auth_mode: 'chatgpt', provider: user ? 'chatgpt' : null, sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F', logout_url: '/signout-with-chatgpt?return_to=%2F'};
+      return json(session, 200, {'Set-Cookie': `csrftoken=${token}; Path=/; Secure; SameSite=Strict; Max-Age=1209600`});
     }
-    if (route[0] === 'auth') return json({detail: 'На опубликованном сайте используйте вход через ChatGPT. Пароли и письма не обрабатываются.', auth_mode: 'chatgpt', sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F'}, 409);
-    if (!user) fail(401, 'Войдите через ChatGPT, чтобы открыть кабинет.');
+    if (route[0] === 'auth') {
+      const result = await handleAppAuth(request, env, {csrf, payload, limit}, dispatchUser);
+      if (result) return request.method === 'HEAD' ? new Response(null, result) : result;
+      return json({detail: 'Выберите подключённый способ входа. Вход по паролю на опубликованном сайте не поддерживается.', auth_mode: 'chatgpt', sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F'}, 409);
+    }
+    if (!user) fail(401, 'Войдите, чтобы открыть кабинет.');
     if (!['GET', 'HEAD', 'POST', 'PATCH', 'OPTIONS'].includes(request.method)) fail(405, 'Метод не поддерживается.');
     if (request.method === 'OPTIONS') return json({}, 200, {'Allow': 'GET, POST, PATCH, HEAD, OPTIONS'});
     if (!['GET', 'HEAD'].includes(request.method)) {

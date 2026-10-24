@@ -25,9 +25,11 @@ import { api, type Session, type Organization, type Tag } from "./api";
 import "./styles.css";
 import { Auth } from "./Auth";
 import { HostedAuth } from "./HostedAuth";
+import { logoutAction } from "./authProviders";
 import { Pages } from "./Pages";
 import { Menus } from "./Menus";
 import { Landing } from "./Landing";
+import { Privacy } from "./Privacy";
 import { TagTarget } from "./TagTarget";
 import { type DigitalPage, type DigitalMenu } from "./api";
 const hostedSiwc = import.meta.env.VITE_HOSTED_SIWC === "1";
@@ -94,6 +96,11 @@ function App() {
         : String(o[0]?.id ?? ""),
     );
   }
+  async function acceptLogin(nextSession: Session) {
+    setError("");
+    await load();
+    setSession(nextSession);
+  }
   useEffect(() => {
     api<Session>("auth/session")
       .then(async (s) => {
@@ -125,6 +132,9 @@ function App() {
       (!status || t.status === status) &&
       `${t.name} ${t.public_code}`.toLowerCase().includes(search.toLowerCase()),
   );
+  const logout = session
+    ? logoutAction(session, hostedSiwc, location.origin)
+    : null;
   if (boot)
     return (
       <main className="auth-page" id="main">
@@ -134,15 +144,9 @@ function App() {
     );
   if (!session?.authenticated)
     return hostedSiwc ? (
-      <HostedAuth />
+      <HostedAuth onLogin={acceptLogin} initialError={error} />
     ) : (
-      <Auth
-        onLogin={async (session) => {
-          setError("");
-          await load();
-          setSession(session);
-        }}
-      />
+      <Auth onLogin={acceptLogin} initialError={error} />
     );
   return (
     <div className="workspace">
@@ -231,12 +235,17 @@ function App() {
             {theme === "light" ? <Moon size={19} /> : <Sun size={19} />}{" "}
             {theme === "light" ? "Тёмная тема" : "Светлая тема"}
           </button>
-          {hostedSiwc ? (
-            <a
-              className="nav-item"
-              href="/signout-with-chatgpt?return_to=/"
-              target="_top"
-            >
+          <a
+            className="nav-item"
+            href="/privacy"
+            target="_blank"
+            rel="noopener"
+          >
+            <ShieldCheck size={19} />
+            Конфиденциальность
+          </a>
+          {logout?.kind === "redirect" ? (
+            <a className="nav-item" href={logout.url} target="_top">
               <LogOut size={19} />
               Выйти
             </a>
@@ -248,10 +257,17 @@ function App() {
                 setBusy(true);
                 setError("");
                 try {
-                  await api("auth/logout", "POST");
+                  await api(
+                    logout?.kind === "post" ? logout.path : "auth/logout",
+                    "POST",
+                  );
                   setSession(null);
                   setOrgs([]);
                   setTags([]);
+                  setDigitalPages([]);
+                  setDigitalMenus([]);
+                  setOrg("");
+                  setPage("overview");
                 } catch (e) {
                   setError((e as Error).message);
                 } finally {
@@ -798,12 +814,13 @@ function App() {
   );
 }
 const dashboard = location.pathname.startsWith("/app");
+const privacy = /^\/privacy\/?$/.test(location.pathname);
 if (!dashboard) document.documentElement.dataset.theme = "light";
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <a className="skip-link" href="#main">
       К содержимому
     </a>
-    {dashboard ? <App /> : <Landing />}
+    {privacy ? <Privacy /> : dashboard ? <App /> : <Landing />}
   </React.StrictMode>,
 );

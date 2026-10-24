@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { sqliteTable, text, integer, index, primaryKey, check } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, index, uniqueIndex, primaryKey, check } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(), email: text('email').notNull(), createdAt: text('created_at').notNull(),
@@ -39,3 +39,32 @@ export const auditLogs = sqliteTable('audit_logs', {
 export const rateLimits = sqliteTable('rate_limits', {
   key: text('key').primaryKey(), attempts: integer('attempts').notNull().default(0), expiresAt: integer('expires_at').notNull(),
 }, table => [index('rate_expiry_idx').on(table.expiresAt)]);
+
+// Additive app-owned authentication. Existing Sites user IDs and memberships are immutable.
+export const authIdentities = sqliteTable('auth_identities', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+  provider: text('provider').notNull(), issuer: text('issuer').notNull(), subject: text('subject').notNull(),
+  email: text('email').notNull().default(''), displayName: text('display_name').notNull().default(''),
+  createdAt: integer('created_at').notNull(),
+}, table => [
+  index('auth_identity_user_idx').on(table.userId),
+  uniqueIndex('auth_identity_subject_unique').on(table.provider, table.issuer, table.subject),
+  check('auth_identity_provider', sql`${table.provider} IN ('email','google','telegram')`),
+]);
+export const appSessions = sqliteTable('app_sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+  provider: text('provider').notNull(), createdAt: integer('created_at').notNull(), expiresAt: integer('expires_at').notNull(),
+}, table => [index('app_session_expiry_idx').on(table.expiresAt), index('app_session_user_idx').on(table.userId)]);
+export const authEmailChallenges = sqliteTable('auth_email_challenges', {
+  id: text('id').primaryKey(), email: text('email').notNull(), emailHash: text('email_hash').notNull(),
+  browserHash: text('browser_hash').notNull(), codeHash: text('code_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0), createdAt: integer('created_at').notNull(),
+  expiresAt: integer('expires_at').notNull(), consumedAt: integer('consumed_at'),
+}, table => [index('auth_email_address_time_idx').on(table.emailHash, table.createdAt), index('auth_email_expiry_idx').on(table.expiresAt)]);
+export const authOauthTransactions = sqliteTable('auth_oauth_transactions', {
+  stateHash: text('state_hash').primaryKey(), provider: text('provider').notNull(), browserHash: text('browser_hash').notNull(),
+  verifier: text('verifier').notNull(), nonce: text('nonce').notNull(), returnTo: text('return_to').notNull(),
+  createdAt: integer('created_at').notNull(), expiresAt: integer('expires_at').notNull(),
+}, table => [index('auth_oauth_expiry_idx').on(table.expiresAt)]);

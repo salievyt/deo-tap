@@ -51,6 +51,9 @@ export function Footer() {
             <a href="/app?mode=register">
               Создать аккаунт <ArrowUpRight size={14} />
             </a>
+            <a href="/privacy">
+              Конфиденциальность <ArrowUpRight size={14} />
+            </a>
           </nav>
         </div>
       </div>

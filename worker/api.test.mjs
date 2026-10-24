@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { handleApi, priceToCents } from './api.js';
 
 // Explicit local test adapter. No such fallback is enabled in the hosted Worker.
@@ -9,7 +9,7 @@ class LocalD1 {
   constructor() {
     this.sqlite = new DatabaseSync(':memory:');
     this.sqlite.exec('PRAGMA foreign_keys=ON;');
-    this.sqlite.exec(readFileSync(new URL('../drizzle/0000_exotic_nitro.sql', import.meta.url), 'utf8'));
+    for (const migration of readdirSync(new URL('../drizzle/', import.meta.url)).filter(name => name.endsWith('.sql')).sort()) this.sqlite.exec(readFileSync(new URL(`../drizzle/${migration}`, import.meta.url), 'utf8'));
   }
   prepare(sql) {
     const db = this;

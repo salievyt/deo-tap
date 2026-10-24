@@ -2,6 +2,10 @@ export type Session = {
   authenticated: boolean;
   username: string;
   is_staff: boolean;
+  auth_mode?: "chatgpt" | "app";
+  provider?: "email" | "google" | "telegram" | "chatgpt" | null;
+  logout_url?: string;
+  sign_out_url?: string;
 };
 export type Organization = {
   id: number;
@@ -66,6 +70,15 @@ function errorMessages(value: unknown, path: string[] = []): string[] {
     );
   return [];
 }
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 export async function api<T>(
   path: string,
   method = "GET",
@@ -87,7 +100,8 @@ export async function api<T>(
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(
+      response.status,
       data?.detail ??
         (data
           ? errorMessages(data).slice(0, 5).join(" · ")
