@@ -61,14 +61,19 @@ const keys = await generateKeyPair('RS256');
 const jwk = {...await exportJWK(keys.publicKey), kid: 'test-signing-key', alg: 'RS256', use: 'sig'};
 const badKeys = await generateKeyPair('RS256');
 function fixture(t, options = {}) {
-  const captured = {emails: [], tokens: [], nonce: '', challenge: '', provider: '', overrides: {}, signBad: false, mailFails: false, networkFailure: null, mailResponse: null, tokenResponse: null};
+  const captured = {emails: [], tokens: [], requests: [], nonce: '', challenge: '', provider: '', overrides: {}, signBad: false, mailFails: false, networkFailure: null, mailResponse: null, tokenResponse: null, redirectAt: null};
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = String(input instanceof Request ? input.url : input);
+    // Match workerd's supported redirect modes on every successful network path.
+    if (init.redirect === 'error') throw new TypeError('Invalid redirect value');
+    assert.equal(init.redirect, 'manual');
+    assert.ok(init.signal instanceof AbortSignal);
+    captured.requests.push(url);
+    if (captured.redirectAt?.url === url) return new Response(null, {status: captured.redirectAt.status, headers: {'Location': 'https://foreign.example/credential-sink'}});
     if (captured.networkFailure && ['https://api.resend.com/emails', 'https://oauth2.googleapis.com/token'].includes(url)) throw captured.networkFailure;
     if (url === 'https://api.resend.com/emails') {
       const body = JSON.parse(init.body); captured.emails.push(body);
       assert.match(init.headers.Authorization, /^Bearer re_/);
-      assert.equal(init.redirect, 'error');
       if (captured.mailResponse) return Response.json(captured.mailResponse.body, {status: captured.mailResponse.status});
       return Response.json(captured.mailFails ? {message: 'Provider unavailable'} : {id: 'test-message-id'}, {status: captured.mailFails ? 503 : 200});
     }
@@ -306,6 +311,33 @@ test('shared transport failures classify TypeError, timeout and missing timeout 
   assert.ok(!JSON.stringify(logger.mock.calls.map(call => call.arguments)).includes(sensitive));
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM app_sessions').get().n, 0);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_email_challenges').get().n, 0);
+});
+
+test('manual redirect policy rejects every tested 3xx at token, JWKS and Resend without forwarding credentials', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  const logger = t.mock.method(console, 'warn', () => {});
+  for (const endpoint of ['https://oauth2.googleapis.com/token', 'https://www.googleapis.com/oauth2/v3/certs', 'https://api.resend.com/emails']) {
+    for (const status of [300, 301, 302, 303, 304, 307, 308, 399]) {
+      captured.redirectAt = {url: endpoint, status};
+      const previousRequests = captured.requests.length;
+      if (endpoint === 'https://api.resend.com/emails') {
+        await client.session();
+        const result = await client.request('/api/v1/auth/email/request', 'POST', {email: `redirect-${status}@example.net`});
+        assert.equal(result.status, 503);
+        assert.deepEqual(captured.requests.slice(previousRequests), [endpoint]);
+      } else {
+        assertError(await callback(client, await start(client, captured)), 'authentication_failed');
+        assert.deepEqual(captured.requests.slice(previousRequests), endpoint.includes('/certs') ? ['https://oauth2.googleapis.com/token', endpoint] : [endpoint]);
+      }
+      const entry = logger.mock.calls.at(-1).arguments[1];
+      assert.equal(entry.code, 'AUTH_REDIRECT_REJECTED'); assert.equal(entry.status, status);
+      assert.equal(client.cookies.has('__Host-deo_session'), false);
+    }
+  }
+  assert.ok(!captured.requests.some(url => url.includes('foreign.example')));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_email_challenges').get().n, 0);
+  assert.ok(!JSON.stringify(logger.mock.calls.map(call => call.arguments)).includes('credential-sink'));
 });
 
 test('OAuth state is browser bound, expires, is single use, and rejects duplicate parameters and redirect injection', async t => {

@@ -15,7 +15,7 @@ const DIAGNOSTIC_STAGES = new Set(['configuration', 'state', 'callback_validatio
 const DIAGNOSTIC_CODES = new Set([
   'provider_unavailable', 'invalid_state', 'duplicate_parameters', 'code_missing', 'dispatch_identity_active', 'invalid_subject', 'email_unverified',
   'invalid_client', 'invalid_grant', 'invalid_request', 'unauthorized_client', 'access_denied', 'temporarily_unavailable', 'server_error',
-  'AUTH_ENDPOINT_REJECTED', 'AUTH_RUNTIME_UNAVAILABLE', 'AUTH_NETWORK_FAILED', 'AUTH_NETWORK_TYPE_ERROR', 'AUTH_NETWORK_TIMEOUT', 'AUTH_UNEXPECTED_ISSUER',
+  'AUTH_ENDPOINT_REJECTED', 'AUTH_REDIRECT_REJECTED', 'AUTH_RUNTIME_UNAVAILABLE', 'AUTH_NETWORK_FAILED', 'AUTH_NETWORK_TYPE_ERROR', 'AUTH_NETWORK_TIMEOUT', 'AUTH_UNEXPECTED_ISSUER',
   'AUTH_PROVIDER_REJECTED', 'AUTH_PROVIDER_RESPONSE_INVALID', 'AUTH_EMAIL_NOT_ACCEPTED', 'AUTH_INTERNAL_FAILED', 'AUTH_CRYPTO_FAILED',
   'validation_error', 'invalid_api_key', 'restricted_api_key', 'rate_limit_exceeded', 'missing_required_field', 'invalid_access', 'not_found', 'application_error', 'internal_server_error',
   'OAUTH_RESPONSE_BODY_ERROR', 'OAUTH_AUTHORIZATION_RESPONSE_ERROR', 'OAUTH_INVALID_RESPONSE', 'OAUTH_INVALID_REQUEST', 'OAUTH_RESPONSE_IS_NOT_JSON', 'OAUTH_RESPONSE_IS_NOT_CONFORM', 'OAUTH_PARSE_ERROR', 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED', 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', 'OAUTH_UNSUPPORTED_OPERATION', 'OAUTH_WWW_AUTHENTICATE_CHALLENGE',
@@ -34,7 +34,7 @@ function diagnostic(provider, stage, error, status) {
   entry.code = DIAGNOSTIC_CODES.has(candidate) ? candidate : error?.name === 'OperationError' ? 'AUTH_CRYPTO_FAILED' : 'AUTH_INTERNAL_FAILED';
   const claim = error?.claim || error?.cause?.claim;
   if (DIAGNOSTIC_CLAIMS.has(claim)) entry.claim = claim;
-  const responseStatus = status ?? error?.status;
+  const responseStatus = error?.status ?? status;
   if (Number.isInteger(responseStatus) && responseStatus >= 100 && responseStatus <= 599) entry.status = responseStatus;
   console.warn('deo_auth_failure', entry);
 }
@@ -134,8 +134,16 @@ async function network(input, init) {
   let signal;
   try { signal = AbortSignal.timeout(8000); }
   catch { throw new AuthFailure('AUTH_RUNTIME_UNAVAILABLE'); }
-  try { return await fetch(input, {...init, redirect: 'error', signal}); }
+  let result;
+  // workerd only implements manual/follow. Reject redirects ourselves rather
+  // than use unsupported redirect:error, and never forward credentials onward.
+  try { result = await fetch(input, {...init, redirect: 'manual', signal}); }
   catch (error) { throw new AuthFailure(['AbortError', 'TimeoutError'].includes(error?.name) ? 'AUTH_NETWORK_TIMEOUT' : error?.name === 'TypeError' ? 'AUTH_NETWORK_TYPE_ERROR' : 'AUTH_NETWORK_FAILED'); }
+  if (result.status >= 300 && result.status < 400) {
+    const error = new AuthFailure('AUTH_REDIRECT_REJECTED'); error.status = result.status;
+    throw error;
+  }
+  return result;
 }
 function canonical(request, env) {
   const current = config(env);

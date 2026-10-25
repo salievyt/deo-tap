@@ -97,6 +97,7 @@ OAuth transactions одноразовые и действуют 10 минут. S
 | `AUTH_NETWORK_TIMEOUT` | Внешний запрос отменён/истёк timeout |
 | `AUTH_NETWORK_FAILED` | Прочая транспортная ошибка без раскрытия её содержимого |
 | `AUTH_ENDPOINT_REJECTED` | Запрошенный URL не входит в фиксированный список серверных endpoint |
+| `AUTH_REDIRECT_REJECTED` | Серверный endpoint вернул 3xx; переход не выполнен, credentials не пересланы |
 | `token_exchange` без `status` | Сбой при внешнем обмене кода; ответа провайдера ещё нет |
 | `token_validation`, `status=400`, `invalid_grant` | Провайдер ответил и отклонил код; начать новый одноразовый flow |
 | `signature` | Проверка подписанного токена / получение официального JWKS |
@@ -105,5 +106,7 @@ OAuth transactions одноразовые и действуют 10 минут. S
 | `resend_response` со `status` | Resend ответил; `validation_error` и другие известные машинные коды сохраняются без сообщения/body |
 
 Подтверждённая отправка с другого хоста не доказывает работоспособность fetch внутри Worker. При общем сбое Google и email сначала сопоставить фиксированные transport-коды их серверных событий. Не отключать TLS, timeout, проверку issuer/подписи или origin ради диагностики. Проверка отсутствия утечки в журнал включена в интеграционные тесты.
+
+Cloudflare workerd принимает только `redirect: "manual"` или `"follow"`; переданный `"error"` вызывает TypeError ещё до отправки запроса. Поэтому общий transport использует `manual` и сам отклоняет любой HTTP 3xx. Это сохраняет запрет редиректов для Resend, token endpoints и JWKS, вместе с HTTPS allowlist и timeout 8 секунд. Поведение подтверждено [исходником Cloudflare workerd](https://github.com/cloudflare/workerd/blob/main/src/workerd/api/http.c%2B%2B); mock успешных сетевых сценариев также воспроизводит ограничение redirect режима, а отдельный тест проверяет отсутствие переходов на 3xx.
 
 Первичные инструкции: [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect), [Telegram Login / OIDC](https://core.telegram.org/bots/telegram-login), [Resend Send Email API](https://resend.com/docs/api-reference/emails/send-email).
