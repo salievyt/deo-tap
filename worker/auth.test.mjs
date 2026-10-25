@@ -61,19 +61,22 @@ const keys = await generateKeyPair('RS256');
 const jwk = {...await exportJWK(keys.publicKey), kid: 'test-signing-key', alg: 'RS256', use: 'sig'};
 const badKeys = await generateKeyPair('RS256');
 function fixture(t, options = {}) {
-  const captured = {emails: [], tokens: [], nonce: '', challenge: '', provider: '', overrides: {}, signBad: false, mailFails: false};
+  const captured = {emails: [], tokens: [], nonce: '', challenge: '', provider: '', overrides: {}, signBad: false, mailFails: false, networkFailure: null, mailResponse: null, tokenResponse: null};
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (captured.networkFailure && ['https://api.resend.com/emails', 'https://oauth2.googleapis.com/token'].includes(url)) throw captured.networkFailure;
     if (url === 'https://api.resend.com/emails') {
       const body = JSON.parse(init.body); captured.emails.push(body);
       assert.match(init.headers.Authorization, /^Bearer re_/);
       assert.equal(init.redirect, 'error');
+      if (captured.mailResponse) return Response.json(captured.mailResponse.body, {status: captured.mailResponse.status});
       return Response.json(captured.mailFails ? {message: 'Provider unavailable'} : {id: 'test-message-id'}, {status: captured.mailFails ? 503 : 200});
     }
     if (['https://www.googleapis.com/oauth2/v3/certs', 'https://oauth.telegram.org/.well-known/jwks.json'].includes(url)) return Response.json({keys: [jwk]});
     if (['https://oauth2.googleapis.com/token', 'https://oauth.telegram.org/token'].includes(url)) {
       const body = new URLSearchParams(init.body), provider = url.includes('telegram') ? 'telegram' : 'google';
       captured.tokens.push({body, headers: new Headers(init.headers)});
+      if (captured.tokenResponse) return Response.json(captured.tokenResponse.body, {status: captured.tokenResponse.status});
       assert.equal(body.get('grant_type'), 'authorization_code');
       assert.equal(body.get('redirect_uri'), `${ORIGIN}/api/v1/auth/${provider}/callback`);
       const verifier = body.get('code_verifier');
@@ -223,6 +226,86 @@ for (const provider of ['google', 'telegram']) test(`${provider} completes signe
   const repeated = await start(second, captured, provider); await callback(second, repeated);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1);
   assert.equal((await (await second.request('/api/v1/organizations')).json())[0].id, org.id);
+});
+
+test('both signed Google issuer spellings use the same canonical identity and existing memberships', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  await client.session();
+  assert.equal((await callback(client, await start(client, captured))).headers.get('location'), '/app');
+  const original = db.sqlite.prepare('SELECT user_id,issuer FROM auth_identities').get(), org = await client.organization();
+  assert.equal(original.issuer, 'https://accounts.google.com');
+  await client.request('/api/v1/auth/logout', 'POST', {});
+  const alternate = await start(client, captured); captured.overrides.iss = 'accounts.google.com';
+  const result = await callback(client, alternate, '&iss=accounts.google.com');
+  assert.equal(result.headers.get('location'), '/app');
+  assert.equal((await client.session()).provider, 'google');
+  assert.deepEqual(db.sqlite.prepare('SELECT user_id,issuer FROM auth_identities').get(), original);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1);
+  assert.equal((await (await client.request('/api/v1/organizations')).json())[0].id, org.id);
+});
+
+test('Google alternate issuer keeps signature, audience, nonce and exact-issuer checks mandatory', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  t.mock.method(console, 'warn', () => {});
+  for (const overrides of [{iss: 'accounts.google.com', nonce: 'incorrect'}, {iss: 'accounts.google.com', aud: 'foreign-client'}, {iss: 'https://accounts.google.com.evil.example'}, {iss: 'http://accounts.google.com'}, {iss: 'https://accounts.google.com/'}]) {
+    const begun = await start(client, captured); captured.overrides = overrides;
+    assertError(await callback(client, begun), 'authentication_failed');
+  }
+  const begun = await start(client, captured); captured.overrides = {iss: 'accounts.google.com'}; captured.signBad = true;
+  assertError(await callback(client, begun), 'authentication_failed');
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM app_sessions').get().n, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+});
+
+test('OAuth and Resend diagnostics expose only fixed stages, machine codes, claim names and numeric status', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  const logger = t.mock.method(console, 'warn', () => {});
+  const sensitive = 'private-email@example.net private-token private-code private-secret https://private.example/callback';
+  captured.tokenResponse = {status: 400, body: {error: 'invalid_grant', error_description: sensitive}};
+  assertError(await callback(client, await start(client, captured)), 'authentication_failed');
+  assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'google', stage: 'token_validation', code: 'invalid_grant', status: 400}]);
+  captured.tokenResponse = {status: 400, body: {error: sensitive, error_description: sensitive}};
+  assertError(await callback(client, await start(client, captured)), 'authentication_failed');
+  assert.equal(logger.mock.calls.at(-1).arguments[1].code, 'OAUTH_RESPONSE_BODY_ERROR');
+  captured.tokenResponse = null;
+  const begun = await start(client, captured); captured.overrides = {nonce: sensitive};
+  assertError(await callback(client, begun), 'authentication_failed');
+  assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'google', stage: 'token_validation', code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', claim: 'nonce', status: 200}]);
+  captured.overrides = {};
+  await client.session();
+  captured.mailResponse = {status: 403, body: {name: 'validation_error', message: sensitive, email: sensitive, id: sensitive}};
+  assert.equal((await client.request('/api/v1/auth/email/request', 'POST', {email: 'private-email@example.net'})).status, 503);
+  assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'email', stage: 'resend_response', code: 'validation_error', status: 403}]);
+  captured.mailResponse = {status: 422, body: {name: sensitive, message: sensitive}};
+  assert.equal((await client.request('/api/v1/auth/email/request', 'POST', {email: 'other@example.net'})).status, 503);
+  assert.equal(logger.mock.calls.at(-1).arguments[1].code, 'AUTH_PROVIDER_REJECTED');
+  const serialized = JSON.stringify(logger.mock.calls.map(call => call.arguments));
+  for (const secret of sensitive.split(' ')) assert.ok(!serialized.includes(secret));
+  for (const call of logger.mock.calls) assert.ok(Object.keys(call.arguments[1]).every(key => ['provider', 'stage', 'code', 'claim', 'status'].includes(key)));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_email_challenges').get().n, 0);
+});
+
+test('shared transport failures classify TypeError, timeout and missing timeout runtime without leaking errors', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  const logger = t.mock.method(console, 'warn', () => {});
+  const sensitive = 'secret bearer@example.net https://secret.example/token';
+  for (const [kind, code] of [['TypeError', 'AUTH_NETWORK_TYPE_ERROR'], ['TimeoutError', 'AUTH_NETWORK_TIMEOUT']]) {
+    const begun = await start(client, captured), error = new Error(sensitive); error.name = kind; captured.networkFailure = error;
+    assertError(await callback(client, begun), 'authentication_failed');
+    assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'google', stage: 'token_exchange', code}]);
+    await client.session();
+    assert.equal((await client.request('/api/v1/auth/email/request', 'POST', {email: `${kind.toLowerCase()}@example.net`})).status, 503);
+    assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'email', stage: 'resend_request', code}]);
+    captured.networkFailure = null;
+  }
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => { throw new TypeError(sensitive); });
+  assert.equal((await client.request('/api/v1/auth/email/request', 'POST', {email: 'runtime@example.net'})).status, 503);
+  assert.deepEqual(logger.mock.calls.at(-1).arguments, ['deo_auth_failure', {provider: 'email', stage: 'resend_request', code: 'AUTH_RUNTIME_UNAVAILABLE'}]);
+  timeout.mock.restore();
+  assert.ok(!JSON.stringify(logger.mock.calls.map(call => call.arguments)).includes(sensitive));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM app_sessions').get().n, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_email_challenges').get().n, 0);
 });
 
 test('OAuth state is browser bound, expires, is single use, and rejects duplicate parameters and redirect injection', async t => {

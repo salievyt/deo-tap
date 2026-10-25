@@ -1,5 +1,5 @@
 import * as oauth from 'oauth4webapi';
-import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
+import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from 'jose';
 
 // Application authentication supplements Sites on this public Site. It never
 // handles Sites' /callback, /signin-with-chatgpt, or /signout-with-chatgpt routes.
@@ -10,6 +10,34 @@ const TEN_MINUTES = 600;
 const SESSION_AGE = 14 * 86400;
 const encoder = new TextEncoder();
 const timestamp = () => Math.floor(Date.now() / 1000);
+const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
+const DIAGNOSTIC_STAGES = new Set(['configuration', 'state', 'callback_validation', 'pkce_decrypt', 'token_exchange', 'token_validation', 'signature', 'claims', 'identity', 'session', 'dispatch_identity', 'resend_request', 'resend_response']);
+const DIAGNOSTIC_CODES = new Set([
+  'provider_unavailable', 'invalid_state', 'duplicate_parameters', 'code_missing', 'dispatch_identity_active', 'invalid_subject', 'email_unverified',
+  'invalid_client', 'invalid_grant', 'invalid_request', 'unauthorized_client', 'access_denied', 'temporarily_unavailable', 'server_error',
+  'AUTH_ENDPOINT_REJECTED', 'AUTH_RUNTIME_UNAVAILABLE', 'AUTH_NETWORK_FAILED', 'AUTH_NETWORK_TYPE_ERROR', 'AUTH_NETWORK_TIMEOUT', 'AUTH_UNEXPECTED_ISSUER',
+  'AUTH_PROVIDER_REJECTED', 'AUTH_PROVIDER_RESPONSE_INVALID', 'AUTH_EMAIL_NOT_ACCEPTED', 'AUTH_INTERNAL_FAILED', 'AUTH_CRYPTO_FAILED',
+  'validation_error', 'invalid_api_key', 'restricted_api_key', 'rate_limit_exceeded', 'missing_required_field', 'invalid_access', 'not_found', 'application_error', 'internal_server_error',
+  'OAUTH_RESPONSE_BODY_ERROR', 'OAUTH_AUTHORIZATION_RESPONSE_ERROR', 'OAUTH_INVALID_RESPONSE', 'OAUTH_INVALID_REQUEST', 'OAUTH_RESPONSE_IS_NOT_JSON', 'OAUTH_RESPONSE_IS_NOT_CONFORM', 'OAUTH_PARSE_ERROR', 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED', 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', 'OAUTH_UNSUPPORTED_OPERATION', 'OAUTH_WWW_AUTHENTICATE_CHALLENGE',
+  'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWT_EXPIRED', 'ERR_JWT_INVALID', 'ERR_JWS_INVALID', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWKS_NO_MATCHING_KEY', 'ERR_JWKS_TIMEOUT', 'ERR_JWKS_INVALID', 'ERR_JOSE_ALG_NOT_ALLOWED', 'ERR_JOSE_NOT_SUPPORTED',
+]);
+const DIAGNOSTIC_CLAIMS = new Set(['iss', 'aud', 'nonce', 'iat', 'exp', 'sub', 'azp', 'email_verified']);
+class AuthFailure extends Error {
+  constructor(code, claim) { super('Authentication operation failed'); this.code = code; this.claim = claim; }
+}
+function diagnostic(provider, stage, error, status) {
+  // Never pass an Error object, message, cause, payload, URL, or arbitrary string
+  // to the logger. Every string below is an exact member of a code-owned list.
+  const entry = {provider: ['google', 'telegram', 'email'].includes(provider) ? provider : 'email', stage: DIAGNOSTIC_STAGES.has(stage) ? stage : 'configuration'};
+  const providerCode = error instanceof oauth.ResponseBodyError || error instanceof oauth.AuthorizationResponseError ? error.error : null;
+  const candidate = DIAGNOSTIC_CODES.has(providerCode) ? providerCode : error?.code;
+  entry.code = DIAGNOSTIC_CODES.has(candidate) ? candidate : error?.name === 'OperationError' ? 'AUTH_CRYPTO_FAILED' : 'AUTH_INTERNAL_FAILED';
+  const claim = error?.claim || error?.cause?.claim;
+  if (DIAGNOSTIC_CLAIMS.has(claim)) entry.claim = claim;
+  const responseStatus = status ?? error?.status;
+  if (Number.isInteger(responseStatus) && responseStatus >= 100 && responseStatus <= 599) entry.status = responseStatus;
+  console.warn('deo_auth_failure', entry);
+}
 const providers = {
   google: {
     issuer: 'https://accounts.google.com',
@@ -102,8 +130,12 @@ async function network(input, init) {
   // redirect the server to an arbitrary issuer, JWKS, token endpoint, or mail API.
   const url = new URL(input instanceof Request ? input.url : String(input));
   const allowed = ['https://api.resend.com/emails', ...Object.values(providers).flatMap(value => [value.token_endpoint, value.jwks_uri])];
-  if (!allowed.includes(`${url.origin}${url.pathname}`) || url.search || url.hash) throw new Error('Unexpected authentication endpoint');
-  return fetch(input, {...init, redirect: 'error', signal: AbortSignal.timeout(8000)});
+  if (!allowed.includes(`${url.origin}${url.pathname}`) || url.search || url.hash) throw new AuthFailure('AUTH_ENDPOINT_REJECTED');
+  let signal;
+  try { signal = AbortSignal.timeout(8000); }
+  catch { throw new AuthFailure('AUTH_RUNTIME_UNAVAILABLE'); }
+  try { return await fetch(input, {...init, redirect: 'error', signal}); }
+  catch (error) { throw new AuthFailure(['AbortError', 'TimeoutError'].includes(error?.name) ? 'AUTH_NETWORK_TIMEOUT' : error?.name === 'TypeError' ? 'AUTH_NETWORK_TYPE_ERROR' : 'AUTH_NETWORK_FAILED'); }
 }
 function canonical(request, env) {
   const current = config(env);
@@ -196,11 +228,16 @@ async function requestEmail(request, env, helpers, current) {
   const browser = opaque(cookie(request, EMAIL_BROWSER)) ? cookie(request, EMAIL_BROWSER) : random();
   const browserHash = await mac(current.secret, `email-browser:${browser}`);
   await env.DB.prepare('INSERT INTO auth_email_challenges (id,email,email_hash,browser_hash,code_hash,attempts,created_at,expires_at) VALUES (?,?,?,?,?,0,?,?)').bind(challenge, address, addressHash, browserHash, await mac(current.secret, `otp:${challenge}:${address}:${code}`), time, time + TEN_MINUTES).run();
+  let mailStage = 'resend_request', mailStatus;
   try {
     const result = await network('https://api.resend.com/emails', {method: 'POST', headers: {'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `deo-login-${challenge}`}, body: JSON.stringify({from: env.MAIL_FROM, to: [address], subject: 'Код входа в DEO TAP', text: `Ваш код входа в DEO TAP: ${code}\n\nКод действует 10 минут. Введите его в том же браузере, где запросили вход. Никому не сообщайте код. Если вы не запрашивали вход, проигнорируйте письмо.`})});
-    const body = await result.json();
-    if (!result.ok || typeof body.id !== 'string' || !body.id) throw new Error('Email delivery unavailable');
-  } catch {
+    mailStage = 'resend_response'; mailStatus = result.status;
+    let body;
+    try { body = await result.json(); } catch { throw new AuthFailure('AUTH_PROVIDER_RESPONSE_INVALID'); }
+    if (!result.ok) throw new AuthFailure(DIAGNOSTIC_CODES.has(body?.name) ? body.name : 'AUTH_PROVIDER_REJECTED');
+    if (typeof body?.id !== 'string' || !body.id) throw new AuthFailure('AUTH_EMAIL_NOT_ACCEPTED');
+  } catch (error) {
+    diagnostic('email', mailStage, error, mailStatus);
     await env.DB.prepare('DELETE FROM auth_email_challenges WHERE id=?').bind(challenge).run();
     fail(503, 'Не удалось отправить код. Повторите позже.');
   }
@@ -236,47 +273,100 @@ function oauthError(code) {
   return new Response(null, {status: 302, headers: {'Location': `/app?auth_error=${code}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': setCookie(OAUTH_BROWSER, '', 0)}});
 }
 async function callbackOAuth(request, env, helpers, provider) {
-  if (!configured(env, provider) || config(env)?.origin !== new URL(request.url).origin) return oauthError('provider_unavailable');
+  if (!configured(env, provider) || config(env)?.origin !== new URL(request.url).origin) {
+    diagnostic(provider, 'configuration', new AuthFailure('provider_unavailable'));
+    return oauthError('provider_unavailable');
+  }
   const current = config(env), url = new URL(request.url), browser = cookie(request, OAUTH_BROWSER);
   const states = url.searchParams.getAll('state');
-  if (states.length !== 1 || !opaque(states[0]) || !opaque(browser)) return oauthError('invalid_state');
+  if (states.length !== 1 || !opaque(states[0]) || !opaque(browser)) {
+    diagnostic(provider, 'state', new AuthFailure('invalid_state'));
+    return oauthError('invalid_state');
+  }
   const keys = [...url.searchParams.keys()];
-  if (new Set(keys).size !== keys.length) return oauthError('invalid_state');
+  if (new Set(keys).size !== keys.length) {
+    diagnostic(provider, 'callback_validation', new AuthFailure('duplicate_parameters'));
+    return oauthError('invalid_state');
+  }
+  let stage = 'state', tokenStatus;
   try {
     await helpers.limit(env.DB, request, null, 'oauth-callback-ip', 40, TEN_MINUTES);
     const transaction = await env.DB.prepare('DELETE FROM auth_oauth_transactions WHERE state_hash=? AND browser_hash=? AND provider=? RETURNING *').bind(await mac(current.secret, `oauth-state:${states[0]}`), await mac(current.secret, `oauth-browser:${browser}`), provider).first();
-    if (!transaction || transaction.expires_at <= timestamp()) return oauthError('invalid_state');
+    if (!transaction || transaction.expires_at <= timestamp()) {
+      diagnostic(provider, 'state', new AuthFailure('invalid_state'));
+      return oauthError('invalid_state');
+    }
     const as = {...providers[provider], id_token_signing_alg_values_supported: ['RS256'], code_challenge_methods_supported: ['S256']};
     const client = {client_id: env[`${provider.toUpperCase()}_CLIENT_ID`], id_token_signed_response_alg: 'RS256'};
     let params;
-    try { params = oauth.validateAuthResponse(as, client, url, states[0]); }
-    catch (error) { return oauthError(error instanceof oauth.AuthorizationResponseError && error.error === 'access_denied' ? 'cancelled' : 'authentication_failed'); }
-    if (!params.get('code') || params.get('code').length > 4096) return oauthError('authentication_failed');
+    stage = 'callback_validation';
+    // The callback response may also carry either documented Google issuer.
+    // Foreign issuers still go through the strict canonical comparison and fail.
+    const responseServer = provider === 'google' && url.searchParams.get('iss') === GOOGLE_ISSUERS[1] ? {...as, issuer: GOOGLE_ISSUERS[1]} : as;
+    try { params = oauth.validateAuthResponse(responseServer, client, url, states[0]); }
+    catch (error) {
+      diagnostic(provider, stage, error);
+      return oauthError(error instanceof oauth.AuthorizationResponseError && error.error === 'access_denied' ? 'cancelled' : 'authentication_failed');
+    }
+    if (!params.get('code') || params.get('code').length > 4096) {
+      diagnostic(provider, stage, new AuthFailure('code_missing'));
+      return oauthError('authentication_failed');
+    }
     const clientAuth = provider === 'telegram' ? oauth.ClientSecretBasic(env.TELEGRAM_CLIENT_SECRET) : oauth.ClientSecretPost(env.GOOGLE_CLIENT_SECRET);
-    const tokenResponse = await oauth.authorizationCodeGrantRequest(as, client, clientAuth, params, `${current.origin}/api/v1/auth/${provider}/callback`, await decrypt(current.secret, transaction.verifier), {[oauth.customFetch]: network});
-    const tokens = await oauth.processAuthorizationCodeResponse(as, client, tokenResponse, {expectedNonce: transaction.nonce, requireIdToken: true});
+    stage = 'pkce_decrypt';
+    const verifier = await decrypt(current.secret, transaction.verifier);
+    stage = 'token_exchange';
+    const tokenResponse = await oauth.authorizationCodeGrantRequest(as, client, clientAuth, params, `${current.origin}/api/v1/auth/${provider}/callback`, verifier, {[oauth.customFetch]: network});
+    tokenStatus = tokenResponse.status; stage = 'token_validation';
+    let tokenServer = as;
+    if (provider === 'google' && tokenResponse.status === 200) {
+      const body = await tokenResponse.clone().json();
+      // Unverified decoding ONLY selects from two fixed, documented Google
+      // issuers. It cannot select endpoints, a signer, a user, or another issuer.
+      // oauth4webapi validates that exact issuer; jose then verifies the signature
+      // and all required claims against the same exact allowlist below.
+      if (typeof body?.id_token === 'string') {
+        const issuer = decodeJwt(body.id_token).iss;
+        if (!GOOGLE_ISSUERS.includes(issuer)) throw new AuthFailure('AUTH_UNEXPECTED_ISSUER', 'iss');
+        tokenServer = {...as, issuer};
+      }
+    }
+    const tokens = await oauth.processAuthorizationCodeResponse(tokenServer, client, tokenResponse, {expectedNonce: transaction.nonce, requireIdToken: true});
     // Independently require the provider's digital signature, never just decoded
     // claims or a client-provided email. No UserInfo or refresh-token permission.
+    stage = 'signature';
     const keySet = createRemoteJWKSet(new URL(as.jwks_uri), {[customFetch]: network});
-    const {payload: claims} = await jwtVerify(tokens.id_token, keySet, {issuer: as.issuer, audience: client.client_id, algorithms: ['RS256'], requiredClaims: ['sub', 'iat', 'exp', 'nonce'], clockTolerance: 5, maxTokenAge: '10 minutes'});
-    if (claims.nonce !== transaction.nonce || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 256) return oauthError('authentication_failed');
+    const {payload: claims} = await jwtVerify(tokens.id_token, keySet, {issuer: provider === 'google' ? GOOGLE_ISSUERS : as.issuer, audience: client.client_id, algorithms: ['RS256'], requiredClaims: ['sub', 'iat', 'exp', 'nonce'], clockTolerance: 5, maxTokenAge: '10 minutes'});
+    stage = 'claims';
+    if (claims.nonce !== transaction.nonce || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 256) {
+      diagnostic(provider, stage, new AuthFailure('invalid_subject'));
+      return oauthError('authentication_failed');
+    }
     let address, displayName;
     if (provider === 'google') {
-      if (claims.email_verified !== true) return oauthError('authentication_failed');
+      if (claims.email_verified !== true) {
+        diagnostic(provider, stage, new AuthFailure('email_unverified', 'email_verified'));
+        return oauthError('authentication_failed');
+      }
       address = email(claims.email); displayName = address;
     } else {
       address = `telegram+${(await mac(current.secret, `telegram-email:${claims.sub}`)).slice(0, 24).toLowerCase()}@identity.deo-tap.invalid`;
       displayName = typeof claims.name === 'string' ? claims.name.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) : '';
       if (!displayName) displayName = 'Пользователь Telegram';
     }
+    stage = 'identity';
+    // Both Google issuer spellings persist under the canonical key, preserving
+    // the same account and organization memberships on later sign-ins.
     const user = await resolveIdentity(env.DB, provider, as.issuer, claims.sub, address, displayName);
+    stage = 'session';
     const session = await issueSession(request, env, user);
     const headers = new Headers({'Location': safeReturn(transaction.return_to, current.origin), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
     headers.append('Set-Cookie', session); headers.append('Set-Cookie', setCookie(OAUTH_BROWSER, '', 0));
     return new Response(null, {status: 302, headers});
-  } catch {
+  } catch (error) {
     // Provider tokens, codes, email, body, and error_description never reach logs
     // or redirect query strings. Retrying starts a new single-use transaction.
+    diagnostic(provider, stage, error, tokenStatus);
     return oauthError('authentication_failed');
   }
 }
@@ -284,7 +374,13 @@ export async function handleAppAuth(request, env, helpers, dispatchUser) {
   const path = new URL(request.url).pathname;
   if (path === '/api/v1/auth/providers') return ['GET', 'HEAD'].includes(request.method) ? response(appProviderList(request, env)) : response({detail: 'Метод не поддерживается.'}, 405);
   const match = path.match(/^\/api\/v1\/auth\/(google|telegram)\/(start|callback)$/);
-  if (match?.[2] === 'callback' && request.method === 'GET') return dispatchUser ? oauthError('authentication_failed') : callbackOAuth(request, env, helpers, match[1]);
+  if (match?.[2] === 'callback' && request.method === 'GET') {
+    if (dispatchUser) {
+      diagnostic(match[1], 'dispatch_identity', new AuthFailure('dispatch_identity_active'));
+      return oauthError('authentication_failed');
+    }
+    return callbackOAuth(request, env, helpers, match[1]);
+  }
   const emailRoute = path === '/api/v1/auth/email/request' || path === '/api/v1/auth/email/verify';
   const logout = path === '/api/v1/auth/logout';
   if (!match && !emailRoute && !logout) return null;
