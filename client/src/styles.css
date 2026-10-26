@@ -4676,3 +4676,6 @@ textarea::placeholder {
   padding: 7px 12px;
   bottom: -8px;
 }
+
+/* Menu operations stay usable on narrow phones. */
+.stock-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--border,#ddd);flex-wrap:wrap}.stock-row small{display:block;opacity:.65;margin-top:4px}.stock-row input{width:20px;height:20px;vertical-align:middle;accent-color:#f08331}.stats-number{font-size:64px;letter-spacing:-.05em;margin:24px 0 0}.stats-table{width:100%;border-collapse:collapse}.stats-table th,.stats-table td{text-align:left;padding:12px;border-bottom:1px solid #ddd}.menu-tools{max-width:800px}.menu-tools>.text-link{margin-bottom:20px}

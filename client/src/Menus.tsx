@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -46,6 +46,14 @@ export function Menus({
     [dirty, setDirty] = useState(false),
     [preview, setPreview] = useState(false),
     [language, setLanguage] = useState<"ru" | "kg" | "en">("ru");
+  const [stock, setStock] = useState<{categories: MenuCategory[]; version: string} | null>(null);
+  const [stats, setStats] = useState<{total: number; days: {day: string; views: number}[]} | null>(null);
+  const [quick, setQuick] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const revision = useRef(0);
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const manager = ["owner", "admin"].includes(role);
   const titleKey =
     language === "ru" ? "title" : language === "kg" ? "title_kg" : "title_en";
@@ -91,6 +99,8 @@ export function Menus({
     await onChange();
   }
   function update(data: Partial<DigitalMenu>) {
+    revision.current++;
+    setError("");
     setDraft((d) => ({ ...d, ...data }));
     setDirty(true);
     setNotice("");
@@ -127,13 +137,24 @@ export function Menus({
     )
       return;
     setDraft(null);
+    setStock(null); setStats(null); setQuick(false);
     setDirty(false);
     setError("");
     setNotice("");
   }
-  async function save() {
-    if (!draft) return;
-    setBusy(true);
+  useEffect(() => {
+    if (!dirty || !draft || error || busy) return;
+    if (!draft.title?.trim() || draft.categories?.some(c => !c.title.trim() || c.items.some(i => !i.title.trim() || !/^\d{1,10}(?:\.\d{1,2})?$/.test(i.price)))) return;
+    const timer = window.setTimeout(() => { void save(true); }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [draft, dirty, busy, error, saving]);
+  async function save(automatic = false) {
+    if (!draft || savingRef.current) return;
+    savingRef.current = true;
+    const savedRevision = revision.current;
+    const savedId = draft.id;
+    setSaving(true);
+    if (!automatic) setBusy(true);
     setError("");
     try {
       if (
@@ -152,19 +173,52 @@ export function Menus({
       const result = await api<DigitalMenu>(
         id ? `menus/${id}` : "menus",
         id ? "PATCH" : "POST",
-        { ...content, organization: org },
+        { ...content, organization: org, if_updated_at: updated_at },
       );
-      setDraft(result);
-      setDirty(false);
+      if (latestDraft.current?.id !== savedId) return;
+      if (revision.current === savedRevision) {
+        setDraft(result);
+        setDirty(false);
+      } else {
+        setDraft(current => ({...current, id: result.id, slug: result.slug, updated_at: result.updated_at}));
+      }
       setNotice(
-        "Черновик сохранён. Опубликуйте, чтобы гости увидели изменения.",
+        automatic ? "Черновик сохранён автоматически. Изменения увидят гости после публикации." : "Черновик сохранён. Опубликуйте, чтобы гости увидели изменения.",
       );
       await refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      savingRef.current = false;
+      setSaving(false);
       setBusy(false);
     }
+  }
+  async function openTools(menu: DigitalMenu, availability = false) {
+    setError(""); setStats(null); setStock(null); setQuick(availability);
+    try {
+      if (availability) setStock(await api(`menus/${menu.id}/availability`));
+      else setStats(await api(`menus/${menu.id}/stats`));
+      setDraft(structuredClone(menu)); setDirty(false); setPreview(false); setNotice("");
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function toggleStock(ci: number, ii: number, available: boolean) {
+    if (!draft?.id || !stock) return;
+    setBusy(true); setError("");
+    try {
+      setStock(await api(`menus/${draft.id}/availability`, "PATCH", {category: ci, item: ii, available, version: stock.version}));
+      setNotice("Наличие обновлено. Изменение уже видно гостям.");
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function photo(file: File, ci: number, ii: number) {
+    setBusy(true); setError("");
+    try {
+      const {uploadMenuPhoto} = await import("./menuPhoto");
+      const url = await uploadMenuPhoto(file, org);
+      item(ci, ii, {image_url: url});
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   }
   async function publish(remove = false) {
     if (!draft?.id) return;
@@ -256,6 +310,7 @@ export function Menus({
               <button
                 className="text-link"
                 onClick={() => {
+                  setStock(null); setStats(null); setQuick(false);
                   setDraft(structuredClone(m));
                   setLanguage("ru");
                   setPreview(false);
@@ -266,6 +321,8 @@ export function Menus({
               >
                 Редактировать <ArrowUpRight size={17} />
               </button>
+              <button className="text-link" onClick={() => openTools(m)}>Статистика за 30 дней</button>
+              {m.published && <button className="text-link" onClick={() => openTools(m, true)}>Быстро изменить наличие</button>}
               {m.published && (
                 <>
                   <a
@@ -303,15 +360,24 @@ export function Menus({
         )}
       </section>
     );
+  if (quick || stats) return <section className="cell menu-tools">
+    <button className="text-link" disabled={busy || saving} onClick={leave}><ArrowLeft size={17}/> Все меню</button>
+    <h2>{draft.title} · {quick ? "Наличие блюд" : "Статистика"}</h2>
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="success" role="status">{notice}</p>}
+    {quick && <p className="helper">Меняйте наличие в опубликованном меню. Остальной черновик не публикуется. При следующей публикации проверьте наличие в редакторе.</p>}
+    {stock?.categories.map((c, ci) => <section key={ci}><h3>{c.title}</h3>{c.items.map((dish, ii) => <label className="stock-row" key={ii}><span>{dish.title}<small>{dish.price} сом</small></span><span><input type="checkbox" disabled={busy} checked={dish.available} onChange={e => toggleStock(ci, ii, e.target.checked)}/> {dish.available ? "В наличии" : "Нет в наличии"}</span></label>)}</section>)}
+    {stats && <><p className="stats-number">{stats.total}</p><p>Открытий меню за последние 30 дней</p><p className="helper">Считаются загрузки страницы, включая повторные открытия и роботов. Это не число уникальных гостей. Дни указаны по UTC.</p>{stats.days.length ? <table className="stats-table"><thead><tr><th>Дата</th><th>Открытия</th></tr></thead><tbody>{stats.days.map(d => <tr key={d.day}><td>{d.day}</td><td>{d.views}</td></tr>)}</tbody></table> : <p>Пока нет просмотров. Поделитесь ссылкой или QR меню.</p>}</>}
+  </section>;
   return (
     <section className="menu-editor">
       <div className="editor-toolbar">
-        <button className="text-link" disabled={busy} onClick={leave}>
+        <button className="text-link" disabled={busy || saving} onClick={leave}>
           <ArrowLeft size={17} />
           Все меню
         </button>
         <span className="badge">
-          {dirty
+          {saving ? "Сохраняем черновик…" : dirty
             ? "Есть несохранённые изменения"
             : draft.published
               ? "Опубликовано · редактируется черновик"
@@ -467,6 +533,7 @@ export function Menus({
                       >
                         <ArrowDown size={16} />
                       </button>
+                      <button type="button" className="text-link" disabled={c.items.length >= 100 || draft.categories!.reduce((n, c) => n + c.items.length, 0) >= 300} onClick={() => category(ci, {items: [...c.items.slice(0, ii + 1), {...structuredClone(dish), title: dish.title + " (копия)"}, ...c.items.slice(ii + 1)]})}>Копировать</button>
                       <button
                         type="button"
                         className="icon-button"
@@ -517,6 +584,10 @@ export function Menus({
                         }
                       />
                     </label>
+                    {hostedQr && <label>Загрузить фото с телефона
+                      <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={e => { const file = e.target.files?.[0]; if (file) void photo(file, ci, ii); e.target.value = ""; }}/>
+                      <small>Фото автоматически уменьшается. JPG, PNG, WebP; до 20 МБ.</small>
+                    </label>}
                     <label>
                       Фото · HTTPS-ссылка
                       <input
@@ -574,14 +645,14 @@ export function Menus({
               Добавить категорию
             </button>
             <div className="editor-actions">
-              <button className="button primary">
+              <button className="button primary" disabled={saving}>
                 <Save size={17} />
                 {busy ? "Сохраняем…" : "Сохранить черновик"}
               </button>
               <button
                 className="button dark"
                 type="button"
-                disabled={dirty || !draft.id || !manager}
+                disabled={dirty || saving || !draft.id || !manager}
                 onClick={() => publish()}
               >
                 <Globe size={17} />

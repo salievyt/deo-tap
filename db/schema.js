@@ -68,3 +68,9 @@ export const authOauthTransactions = sqliteTable('auth_oauth_transactions', {
   verifier: text('verifier').notNull(), nonce: text('nonce').notNull(), returnTo: text('return_to').notNull(),
   createdAt: integer('created_at').notNull(), expiresAt: integer('expires_at').notNull(),
 }, table => [index('auth_oauth_expiry_idx').on(table.expiresAt)]);
+
+// Aggregate requests only: no IP addresses, cookies or visitor identifiers.
+export const menuViews = sqliteTable('menu_views', {
+  menuId: integer('menu_id').notNull().references(() => menus.id, {onDelete: 'cascade'}),
+  day: text('day').notNull(), views: integer('views').notNull().default(0),
+}, table => [primaryKey({columns: [table.menuId, table.day]})]);

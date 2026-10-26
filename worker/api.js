@@ -295,16 +295,39 @@ async function contentApi(request, db, user, kind, route) {
   if (route.length < 1 || route.length > 2) fail(404, 'Маршрут не найден.');
   const row = await owned(db, user, kind, route[0]);
   if (route.length === 1 && method === 'GET') return json(serializeContent(row, kind));
+  if (kind === 'menus' && route.length === 2 && route[1] === 'stats' && method === 'GET') {
+    const since = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+    const rows = await db.prepare('SELECT day,views FROM menu_views WHERE menu_id=? AND day>=? ORDER BY day').bind(row.id, since).all();
+    return json({days: rows.results, total: rows.results.reduce((sum, day) => sum + day.views, 0), since});
+  }
+  if (kind === 'menus' && route.length === 2 && route[1] === 'availability') {
+    requireRole(row, EDITORS);
+    if (!row.published_json) fail(409, 'Сначала опубликуйте меню.');
+    const content = parseContent(row, true);
+    if (method === 'GET') return json({categories: publicMenuData(content).categories, version: row.published_json});
+    if (method === 'PATCH') {
+      const data = await payload(request);
+      if (data.version !== row.published_json) fail(409, 'Меню изменилось. Откройте наличие заново.');
+      if (!Number.isInteger(data.category) || !Number.isInteger(data.item) || typeof data.available !== 'boolean' || !content.categories[data.category]?.items[data.item]) fail(400, 'Выберите блюдо и его наличие.');
+      content.categories[data.category].items[data.item].available = data.available;
+      const snapshot = JSON.stringify(content);
+      const changed = await db.prepare('UPDATE menus SET published_json=? WHERE id=? AND published_json=?').bind(snapshot, row.id, row.published_json).run();
+      if (!changed.meta.changes) fail(409, 'Меню изменилось. Откройте наличие заново.');
+      await audit(db, user, row.organization_id, kind, row.id, 'menu_availability_changed', {category: data.category, item: data.item, available: data.available}).run();
+      return json({categories: publicMenuData(content).categories, version: snapshot});
+    }
+  }
+
   if (route.length === 1 && method === 'PATCH') {
     requireRole(row, EDITORS);
     const data = await payload(request);
     if ('organization' in data && id(data.organization) !== row.organization_id) fail(400, 'Нельзя передать объект другой организации.');
+    if (data.if_updated_at && data.if_updated_at !== row.updated_at) fail(409, 'Черновик изменён на другом устройстве. Откройте меню заново.');
     const previous = parseContent(row), draft = kind === 'pages' ? pageContent(data, previous) : menuContent(data, previous);
     const stamp = now();
-    await db.batch([
-      db.prepare(`UPDATE ${kind} SET draft_json=?,updated_at=? WHERE id=?`).bind(JSON.stringify(draft), stamp, row.id),
-      audit(db, user, row.organization_id, kind, row.id, `${kind === 'pages' ? 'page' : 'menu'}_draft_saved`),
-    ]);
+    const changed = await db.prepare(`UPDATE ${kind} SET draft_json=?,updated_at=? WHERE id=? AND updated_at=?`).bind(JSON.stringify(draft), stamp, row.id, row.updated_at).run();
+    if (!changed.meta.changes) fail(409, 'Черновик изменён на другом устройстве. Откройте меню заново.');
+    await audit(db, user, row.organization_id, kind, row.id, `${kind === 'pages' ? 'page' : 'menu'}_draft_saved`).run();
     return json(serializeContent({...row, draft_json: JSON.stringify(draft), updated_at: stamp}, kind));
   }
   if (route.length === 2 && ['publish', 'unpublish'].includes(route[1]) && method === 'POST') {
@@ -369,14 +392,14 @@ async function tagsApi(request, db, user, route, env) {
 }
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 const css = `:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;color:#20231e;background:#f8f8f5;font-synthesis:none}*{box-sizing:border-box}body{margin:0}main{width:min(680px,100%);padding:42px 20px 32px;margin:auto}h1{font-size:clamp(32px,8vw,54px);letter-spacing:-.055em;line-height:1.06;margin:18px 0}h2{font-size:25px;letter-spacing:-.03em;margin:34px 0 14px}p{line-height:1.65;white-space:pre-line;overflow-wrap:anywhere}.description{color:#676b62}.brand{color:#7a7e73;font-size:11px;letter-spacing:.15em;font-weight:700;text-decoration:none}.logo{width:88px;height:88px;object-fit:contain;border-radius:24px;background:white}.blocks{display:grid;gap:12px;margin-top:30px}.block{padding:20px 22px;border-radius:20px;background:white;border:1px solid #e7e8df;overflow-wrap:anywhere}.button{display:flex;justify-content:space-between;gap:12px;align-items:center;text-decoration:none;color:inherit;font-weight:650}.button:hover{border-color:var(--accent);box-shadow:0 8px 24px #00000008}.button span{color:var(--accent)}.block h2{font-size:17px;margin:0}.block p{margin-bottom:0;color:#676b62}.item{display:grid;grid-template-columns:1fr auto;gap:16px;padding:20px 0;border-bottom:1px solid #e4e6dd}.item h3{margin:0;font-size:18px}.item p{font-size:14px;margin:6px 0 0;color:#74786d}.price{font-weight:700;white-space:nowrap;font-size:17px}.photo{width:100%;max-height:240px;object-fit:cover;border-radius:16px;grid-column:1/-1}.unavailable{opacity:.6}.badge{display:block;font-size:11px;font-weight:600;margin-top:8px;color:#ad5c25}.languages{display:flex;gap:8px;margin:24px 0}.languages a{padding:9px 14px;border-radius:999px;text-decoration:none;color:#565d51;border:1px solid #dfe2d8;font-size:12px}.languages [aria-current]{background:#20231e;color:white;border-color:#20231e}footer{padding-top:40px;margin-top:36px;border-top:1px solid #e2e4da;color:#777c70;font-size:12px}footer a{color:inherit}.empty{padding:30px 0;color:#74786d}@media(prefers-color-scheme:dark){:root{color:#f0f2eb;background:#141713}.block{background:#20251e;border-color:#343d2f}.description,.item p,.block p{color:#b1b8a8}.languages a{color:#d1d7c8;border-color:#3b4633}.languages [aria-current]{background:#e0e8d7;color:#20231e}.item,footer{border-color:#35402e}}`;
-const menuCss = `main.menu-page{width:min(1040px,100%);padding:42px 20px 32px}.menu-page>.description{max-width:720px}.menu-page .menu-category{margin-top:38px}.menu-page .menu-category>h2{margin:0 0 18px}.menu-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}.menu-item{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid #e3e5dc;border-radius:22px;background:#fff;box-shadow:0 5px 22px #20231e04}.menu-photo-frame{aspect-ratio:4/3;overflow:hidden;background:#ecece5}.menu-page .photo{display:block;width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0}.menu-item-content{display:flex;flex-direction:column;flex:1;padding:21px;min-width:0}.menu-item h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.025em;line-height:1.3;overflow-wrap:anywhere}.menu-item p{margin:9px 0 0;font-size:14px;line-height:1.65;color:#676e60}.menu-item-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:auto;padding-top:22px}.menu-item-meta .price{font-size:19px;letter-spacing:-.025em}.menu-item .badge{margin:0;padding:6px 9px;border-radius:7px;font-size:10px;line-height:1.3;color:#8d4b1d;background:#fff0df}.menu-item.unavailable{opacity:1}.menu-item.unavailable .photo{opacity:.65}.menu-item.unavailable .price{color:#73796b}@media(min-width:700px){main.menu-page{padding:56px 32px 40px}.menu-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.menu-page .menu-category{margin-top:44px}.menu-item-content{padding:23px}}@media(prefers-color-scheme:dark){.menu-item{background:#20251e;border-color:#343d2f;box-shadow:none}.menu-photo-frame{background:#282f24}.menu-item p{color:#b1b8a8}.menu-item .badge{background:#462d1c;color:#ffc994}.menu-item.unavailable .price{color:#b1b8a8}}`;
+const menuCss = `[hidden]{display:none!important}.menu-search{margin:24px 0;padding:18px;border:1px solid #ddd;border-radius:18px}.menu-search label{display:block;font-size:14px}.menu-search input[type=search]{width:100%;padding:14px;margin:10px 0 16px;border:1px solid #aaa;border-radius:12px;font:inherit;background:transparent;color:inherit}.stock-filter{display:flex!important;align-items:center;gap:8px;min-height:32px}main.menu-page{width:min(1040px,100%);padding:42px 20px 32px}.menu-page>.description{max-width:720px}.menu-page .menu-category{margin-top:38px}.menu-page .menu-category>h2{margin:0 0 18px}.menu-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}.menu-item{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid #e3e5dc;border-radius:22px;background:#fff;box-shadow:0 5px 22px #20231e04}.menu-photo-frame{aspect-ratio:4/3;overflow:hidden;background:#ecece5}.menu-page .photo{display:block;width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0}.menu-item-content{display:flex;flex-direction:column;flex:1;padding:21px;min-width:0}.menu-item h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.025em;line-height:1.3;overflow-wrap:anywhere}.menu-item p{margin:9px 0 0;font-size:14px;line-height:1.65;color:#676e60}.menu-item-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:auto;padding-top:22px}.menu-item-meta .price{font-size:19px;letter-spacing:-.025em}.menu-item .badge{margin:0;padding:6px 9px;border-radius:7px;font-size:10px;line-height:1.3;color:#8d4b1d;background:#fff0df}.menu-item.unavailable{opacity:1}.menu-item.unavailable .photo{opacity:.65}.menu-item.unavailable .price{color:#73796b}@media(min-width:700px){main.menu-page{padding:56px 32px 40px}.menu-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.menu-page .menu-category{margin-top:44px}.menu-item-content{padding:23px}}@media(prefers-color-scheme:dark){.menu-item{background:#20251e;border-color:#343d2f;box-shadow:none}.menu-photo-frame{background:#282f24}.menu-item p{color:#b1b8a8}.menu-item .badge{background:#462d1c;color:#ffc994}.menu-item.unavailable .price{color:#b1b8a8}}`;
 function html(title, body, language = 'ru', accent = '#f08331', status = 200, mainClass = '') {
-  return new Response(`<!doctype html><html lang="${escape(language)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="${escape(accent)}"><title>${escape(title)} · DEO TAP</title><style>${css}${menuCss}</style></head><body style="--accent:${escape(accent)}"><main${mainClass ? ` class="${escape(mainClass)}"` : ''}>${body}<footer><a href="/">DEO TAP</a> · NFC и QR для бизнеса</footer></main></body></html>`, {status, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}});
+  return new Response(`<!doctype html><html lang="${escape(language)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="${escape(accent)}"><title>${escape(title)} · DEO TAP</title><style>${css}${menuCss}</style></head><body style="--accent:${escape(accent)}"><main${mainClass ? ` class="${escape(mainClass)}"` : ''}>${body}<footer><a href="/">DEO TAP</a> · NFC и QR для бизнеса</footer></main>${mainClass === 'menu-page' ? menuSearchScript : ''}</body></html>`, {status, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'sha256-TFHgacYuveOgtE4HGoDW/WoFSolwoFvP7hMCsAIBXEY='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}});
 }
 function missing() { return html('Ссылка недоступна', '<div class="brand">DEO TAP</div><h1>Ссылка недоступна</h1><p class="description">Обратитесь к владельцу NFC-метки или QR-кода.</p>', 'ru', '#f08331', 404); }
 async function publicContent(request, db, kind, slug) {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return missing();
-  const row = await db.prepare(`SELECT published_json FROM ${kind} WHERE slug=? AND published_json IS NOT NULL`).bind(slug).first();
+  const row = await db.prepare(`SELECT id,published_json FROM ${kind} WHERE slug=? AND published_json IS NOT NULL`).bind(slug).first();
   if (!row) return missing();
   const content = parseContent(row, true);
   if (kind === 'pages') {
@@ -388,12 +411,17 @@ async function publicContent(request, db, kind, slug) {
     }).join('');
     return html(content.title, `<a class="brand" href="/">DEO TAP</a>${content.logo_url ? `<p><img class="logo" src="${escape(content.logo_url)}" alt="" referrerpolicy="no-referrer"></p>` : ''}<h1>${escape(content.title)}</h1>${content.description ? `<p class="description">${escape(content.description)}</p>` : ''}<div class="blocks">${blocks}</div>`, 'ru', colors[content.accent] || colors.orange);
   }
+  if (request.method === 'GET') {
+    // Analytics failure must never prevent guests from opening a menu.
+    try { await db.prepare('INSERT INTO menu_views (menu_id,day,views) VALUES (?,?,1) ON CONFLICT(menu_id,day) DO UPDATE SET views=views+1').bind(row.id, now().slice(0,10)).run(); }
+    catch { console.warn('menu_view_count_unavailable'); }
+  }
   const rawLanguage = new URL(request.url).searchParams.get('lang');
   const language = ['ru', 'kg', 'en'].includes(rawLanguage) ? rawLanguage : 'ru';
   const localize = (value, field) => value[`${field}_${language}`] || value[field] || '';
   const words = {ru: ['МЕНЮ', 'сом', 'Нет в наличии', 'В меню пока нет блюд.'], kg: ['МЕНЮ', 'сом', 'Азыр жок', 'Менюда азырынча тамак жок.'], en: ['MENU', 'KGS', 'Unavailable', 'No dishes yet.']}[language];
   const categories = content.categories.filter(category => category.items.length).map(category => `<section class="menu-category"><h2>${escape(localize(category, 'title'))}</h2><div class="menu-grid">${category.items.map(item => `<article class="menu-item${item.available ? '' : ' unavailable'}">${item.image_url ? `<div class="menu-photo-frame"><img class="photo" width="800" height="600" loading="lazy" decoding="async" src="${escape(item.image_url)}" alt="${escape(localize(item, 'title'))}" referrerpolicy="no-referrer"></div>` : ''}<div class="menu-item-content"><h3>${escape(localize(item, 'title'))}</h3>${localize(item, 'description') ? `<p>${escape(localize(item, 'description'))}</p>` : ''}<div class="menu-item-meta"><div class="price">${escape(priceString(item.price_cents).replace(/\.00$/, ''))} ${words[1]}</div>${item.available ? '' : `<span class="badge">${words[2]}</span>`}</div></div></article>`).join('')}</div></section>`).join('');
-  return html(localize(content, 'title'), `<a class="brand" href="/">DEO TAP / ${words[0]}</a><h1>${escape(localize(content, 'title'))}</h1><p class="description">${escape(localize(content, 'description'))}</p><nav class="languages" aria-label="Язык меню">${['ru', 'kg', 'en'].map(lang => `<a href="?lang=${lang}"${lang === language ? ' aria-current="page"' : ''}>${lang.toUpperCase()}</a>`).join('')}</nav>${categories || `<p class="empty">${words[3]}</p>`}`, language === 'kg' ? 'ky' : language, '#f08331', 200, 'menu-page');
+  return html(localize(content, 'title'), `<a class="brand" href="/">DEO TAP / ${words[0]}</a><h1>${escape(localize(content, 'title'))}</h1><p class="description">${escape(localize(content, 'description'))}</p><nav class="languages" aria-label="Язык меню">${['ru', 'kg', 'en'].map(lang => `<a href="?lang=${lang}"${lang === language ? ' aria-current="page"' : ''}>${lang.toUpperCase()}</a>`).join('')}</nav>${menuSearch(language)}${categories || `<p class="empty">${words[3]}</p>`}`, language === 'kg' ? 'ky' : language, '#f08331', 200, 'menu-page');
 }
 async function redirectTag(db, code) {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(code)) return missing();
@@ -416,6 +444,7 @@ export async function handleApi(request, env) {
   const publicMatch = path.match(/^\/(p|m|t)\/([^/]+)$/);
   const apiMatch = path.startsWith('/api/v1/');
   const internalMatch = path.startsWith('/internal/v1/');
+  if (path.startsWith('/media/')) return mediaPhoto(request, env);
   if (!publicMatch && !apiMatch && !internalMatch && !['/healthz', '/readyz'].includes(path)) return null;
   try {
     // Authenticate this namespace before any storage probe or ordinary dispatch identity.
@@ -479,7 +508,8 @@ export async function handleApi(request, env) {
     }
     await ensureUser(db, user);
     let result;
-    if (route[0] === 'organizations') result = await organizationsApi(request, db, user, route.slice(1));
+    if (route[0] === 'uploads' && route.length === 1 && request.method === 'POST') result = await uploadPhoto(request, env, user);
+    else if (route[0] === 'organizations') result = await organizationsApi(request, db, user, route.slice(1));
     else if (['pages', 'menus'].includes(route[0])) result = await contentApi(request, db, user, route[0], route.slice(1));
     else if (route[0] === 'tags') result = await tagsApi(request, db, user, route.slice(1), env);
     else fail(404, 'Маршрут не найден.');
@@ -490,3 +520,46 @@ export async function handleApi(request, env) {
     return json({detail: 'Сервис временно недоступен. Повторите позже.'}, 503);
   }
 }
+
+async function uploadPhoto(request, env, user) {
+  if (!env.BUCKET) fail(503, 'Загрузка фото временно недоступна.');
+  const org = new URL(request.url).searchParams.get('organization');
+  await organization(env.DB, user, org, EDITORS);
+  await limit(env.DB, request, user, 'upload', 100);
+  const type = request.headers.get('content-type');
+  if (!['image/jpeg','image/png','image/webp'].includes(type)) fail(415, 'Поддерживаются JPG, PNG и WebP.');
+  const maximum = 2 * 1024 * 1024;
+  if (Number(request.headers.get('content-length') || 0) > maximum) fail(413, 'Фото должно быть меньше 2 МБ.');
+  const reader = request.body?.getReader();
+  if (!reader) fail(400, 'Выберите фото.');
+  const chunks = []; let length = 0;
+  while (true) {
+    const {done, value} = await reader.read(); if (done) break;
+    length += value.length;
+    if (length > maximum) { await reader.cancel(); fail(413, 'Фото должно быть меньше 2 МБ.'); }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length); let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+  const valid = type === 'image/jpeg' ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 : type === 'image/png' ? [137,80,78,71,13,10,26,10].every((b,i) => bytes[i] === b) : String.fromCharCode(...bytes.slice(0,4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8,12)) === 'WEBP';
+  if (!valid) fail(400, 'Файл не является поддерживаемым изображением.');
+  const extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[type];
+  const key = `photos/${randomCode(24)}.${extension}`;
+  await env.BUCKET.put(key, bytes, {httpMetadata: {contentType: type}});
+  return json({url: `${new URL(request.url).origin}/media/${key}`}, 201);
+}
+async function mediaPhoto(request, env) {
+  if (!['GET','HEAD'].includes(request.method)) return new Response(null, {status:405});
+  const key = new URL(request.url).pathname.slice('/media/'.length);
+  if (!/^photos\/[A-Za-z0-9_-]{32}\.(jpg|png|webp)$/.test(key) || !env.BUCKET) return new Response(null, {status:404});
+  const object = await env.BUCKET.get(key);
+  if (!object) return new Response(null, {status:404});
+  const type = {jpg:'image/jpeg',png:'image/png',webp:'image/webp'}[key.split('.').pop()];
+  return new Response(request.method === 'HEAD' ? null : object.body, {headers: {'Content-Type':type,'Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
+}
+function menuSearch(language) {
+  const labels = {ru:['Поиск по меню','Название или состав','Только в наличии','Ничего не найдено'],kg:['Менюдан издөө','Аталышы же курамы','Бар тамактар гана','Эч нерсе табылган жок'],en:['Search menu','Name or ingredients','Available only','No dishes found']}[language];
+  return `<div class="menu-search"><label>${labels[0]}<input type="search" id="menu-search" placeholder="${labels[1]}" autocomplete="off"></label><label class="stock-filter"><input type="checkbox" id="stock-only"> ${labels[2]}</label><p id="search-empty" role="status" hidden>${labels[3]}</p></div>`;
+}
+const searchCode = `const search=document.getElementById('menu-search'),stock=document.getElementById('stock-only');function filterMenu(){let count=0;document.querySelectorAll('.menu-category').forEach(category=>{let visible=0;category.querySelectorAll('.menu-item').forEach(item=>{const matches=item.textContent.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())&&(!stock.checked||!item.classList.contains('unavailable'));item.hidden=!matches;if(matches)visible++});category.hidden=!visible;count+=visible});document.getElementById('search-empty').hidden=count>0}search.addEventListener('input',filterMenu);stock.addEventListener('change',filterMenu);`;
+const menuSearchScript = '<script>' + searchCode + '</script>';

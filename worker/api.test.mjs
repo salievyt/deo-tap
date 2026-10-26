@@ -298,3 +298,75 @@ test('service API keeps database rate limits across requests and never adopts a 
   assert.equal(response.status, 503);
   assert.equal(separate.sqlite.prepare('SELECT email FROM users WHERE id=?').get('deo-managed-service').email, 'existing@example.net');
 });
+
+test('menu statistics count GET only, stay tenant isolated and tolerate analytics outage', async () => {
+  const db = new LocalD1(), owner = new Client(db), visitor = new Client(db, null), stranger = new Client(db, 'stranger', 'stranger@example.net');
+  const org = await owner.createOrg();
+  const menu = await (await owner.request('/api/v1/menus', 'POST', menuData(org))).json();
+  await owner.request(`/api/v1/menus/${menu.id}/publish`, 'POST');
+  assert.equal((await visitor.request(`/m/${menu.slug}`)).status, 200);
+  assert.equal((await visitor.request(`/m/${menu.slug}`, 'HEAD')).status, 200);
+  const stats = await (await owner.request(`/api/v1/menus/${menu.id}/stats`)).json();
+  assert.equal(stats.total, 1);
+  assert.equal((await stranger.request(`/api/v1/menus/${menu.id}/stats`)).status, 404);
+  assert.equal((await visitor.request(`/api/v1/menus/${menu.id}/stats`)).status, 401);
+  db.sqlite.exec('DROP TABLE menu_views');
+  const result = await visitor.request(`/m/${menu.slug}`);
+  assert.equal(result.status, 200);
+  const html = await result.text();
+  assert.match(html, /id="menu-search"/);
+  assert.match(html, /id="stock-only"/);
+  const {createHash} = await import('node:crypto');
+  const script = html.match(/<script>(.*?)<\/script>/s)[1];
+  assert.ok(result.headers.get('content-security-policy').includes(`sha256-${createHash('sha256').update(script).digest('base64')}`));
+});
+
+test('quick availability updates only the published snapshot and rejects stale or foreign writes', async () => {
+  const db = new LocalD1(), owner = new Client(db), other = new Client(db, 'other', 'other@example.net');
+  const org = await owner.createOrg();
+  const menu = await (await owner.request('/api/v1/menus', 'POST', menuData(org))).json();
+  assert.equal((await owner.request(`/api/v1/menus/${menu.id}/availability`)).status, 409);
+  await owner.request(`/api/v1/menus/${menu.id}/publish`, 'POST');
+  await owner.request(`/api/v1/menus/${menu.id}`, 'PATCH', {title:'Unpublished title'});
+  const stock = await (await owner.request(`/api/v1/menus/${menu.id}/availability`)).json();
+  const body = {category:0,item:0,available:false,version:stock.version};
+  await other.session();
+  assert.equal((await other.request(`/api/v1/menus/${menu.id}/availability`, 'PATCH', body)).status, 404);
+  assert.equal((await owner.request(`/api/v1/menus/${menu.id}/availability`, 'PATCH', body)).status, 200);
+  assert.equal((await owner.request(`/api/v1/menus/${menu.id}/availability`, 'PATCH', body)).status, 409);
+  const updated = await (await owner.request(`/api/v1/menus/${menu.id}`)).json();
+  assert.equal(updated.title, 'Unpublished title');
+  const publicHtml = await (await new Client(db, null).request(`/m/${menu.slug}`)).text();
+  assert.match(publicHtml, /Нет в наличии/);
+  assert.ok(!publicHtml.includes('Unpublished title'));
+  const current = await (await owner.request(`/api/v1/menus/${menu.id}/availability`)).json();
+  assert.equal((await owner.request(`/api/v1/menus/${menu.id}/availability`, 'PATCH', {...body,version:current.version,item:99})).status, 400);
+});
+
+test('draft saves reject a stale version without overwriting content', async () => {
+  const db = new LocalD1(), client = new Client(db), org = await client.createOrg();
+  const menu = await (await client.request('/api/v1/menus', 'POST', menuData(org))).json();
+  assert.equal((await client.request(`/api/v1/menus/${menu.id}`, 'PATCH', {title:'Latest',if_updated_at:menu.updated_at})).status, 200);
+  assert.equal((await client.request(`/api/v1/menus/${menu.id}`, 'PATCH', {title:'Stale',if_updated_at:'2000-01-01'})).status, 409);
+  assert.equal((await (await client.request(`/api/v1/menus/${menu.id}`)).json()).title, 'Latest');
+});
+
+test('photo upload enforces auth, CSRF, organization, type and size and serves stored bytes', async () => {
+  const db = new LocalD1(), owner = new Client(db), org = await owner.createOrg();
+  const objects = new Map();
+  owner.env.BUCKET = {async put(key, value) {objects.set(key, value);}, async get(key) {const value=objects.get(key);return value ? {body:value} : null;}};
+  const upload = async (body, type='image/jpeg', overrides={}) => handleApi(new Request(`https://deo.test/api/v1/uploads?organization=${org.id}`, {method:'POST',headers:{'Content-Type':type,'Origin':'https://deo.test','Cookie':owner.cookie,'X-CSRFToken':owner.cookie.split('=')[1],'oai-authenticated-user-id':owner.user,'oai-authenticated-user-email':owner.email,...overrides},body}),owner.env);
+  assert.equal((await upload(new Uint8Array([255,216,255,0]),'image/jpeg',{'X-CSRFToken':'bad'})).status,403);
+  assert.equal((await upload(new Uint8Array([255,216,255,0]),'image/jpeg',{'oai-authenticated-user-id':'foreign'})).status,404);
+  assert.equal((await upload('not a photo')).status,400);
+  assert.equal((await upload('<svg/>','image/svg+xml')).status,415);
+  assert.equal((await upload(new Uint8Array(2*1024*1024+1))).status,413);
+  const result = await upload(new Uint8Array([255,216,255,0]));
+  assert.equal(result.status,201,await result.clone().text());
+  const {url} = await result.json();
+  const image = await handleApi(new Request(url),owner.env);
+  assert.equal(image.status,200);
+  assert.equal(image.headers.get('content-type'),'image/jpeg');
+  assert.deepEqual(new Uint8Array(await image.arrayBuffer()),new Uint8Array([255,216,255,0]));
+  assert.equal((await handleApi(new Request('https://deo.test/media/photos/unknown.jpg'),owner.env)).status,404);
+});
