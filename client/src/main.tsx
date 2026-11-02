@@ -13,6 +13,7 @@ import {
   X,
   Plus,
   ShieldCheck,
+  CalendarDays,
   QrCode,
   ChevronRight,
   RefreshCw,
@@ -32,6 +33,12 @@ import {
   rememberSession,
   sessionLostHint,
 } from "./loginMarker";
+import {
+  SubscriptionView,
+  subscriptionDate,
+  subscriptionStatuses,
+  type Subscription,
+} from "./Subscription";
 import { SystemAdmin } from "./SystemAdmin";
 import { Pages } from "./Pages";
 import { Menus } from "./Menus";
@@ -67,10 +74,15 @@ function App() {
     [tags, setTags] = useState<Tag[]>([]),
     [digitalPages, setDigitalPages] = useState<DigitalPage[]>([]),
     [digitalMenus, setDigitalMenus] = useState<DigitalMenu[]>([]),
+    [subscription, setSubscription] = useState<Subscription | null>(null),
     [editorDirty, setEditorDirty] = useState(false),
     [org, setOrg] = useState(""),
     [page, setPage] = useState(
-      location.pathname === "/app/admin" ? "admin" : "overview",
+      location.pathname === "/app/admin"
+        ? "admin"
+        : location.pathname === "/app/subscription"
+          ? "subscription"
+          : "overview",
     ),
     [mobile, setMobile] = useState(false),
     [search, setSearch] = useState(""),
@@ -89,12 +101,14 @@ function App() {
     localStorage.setItem("deo-theme", theme);
   }, [theme]);
   async function load() {
-    const [o, t, p, m] = await Promise.all([
+    const [o, t, p, m, sub] = await Promise.all([
       api<Organization[]>("organizations"),
       api<Tag[]>("tags"),
       api<DigitalPage[]>("pages"),
       api<DigitalMenu[]>("menus"),
+      api<{ subscription: Subscription }>("subscription"),
     ]);
+    setSubscription(sub.subscription);
     setOrgs(o);
     setTags(t);
     setDigitalPages(p);
@@ -214,6 +228,7 @@ function App() {
             ["pages", "Страницы", FileText],
             ["menus", "Меню и магазины", UtensilsCrossed],
             ["organizations", "Организации", Building2],
+            ["subscription", "Подписка", CalendarDays],
             ...(session.is_system_admin
               ? [["admin", "Главная админка", ShieldCheck]]
               : []),
@@ -330,17 +345,19 @@ function App() {
           </button>
           <span>
             Рабочее пространство <ChevronRight size={14} />{" "}
-            {page === "admin"
-              ? "Главная админка системы"
-              : page === "overview"
-                ? "Обзор"
-                : page === "tags"
-                  ? "NFC и QR"
-                  : page === "pages"
-                    ? "Страницы"
-                    : page === "menus"
-                      ? "Меню и магазины"
-                      : "Организации"}
+            {page === "subscription"
+              ? "Подписка"
+              : page === "admin"
+                ? "Главная админка системы"
+                : page === "overview"
+                  ? "Обзор"
+                  : page === "tags"
+                    ? "NFC и QR"
+                    : page === "pages"
+                      ? "Страницы"
+                      : page === "menus"
+                        ? "Меню и магазины"
+                        : "Организации"}
           </span>
           <span className="connection">
             <i /> Подключено к DEO TAP
@@ -350,47 +367,56 @@ function App() {
           <div>
             <span className="eyebrow">ВАШ БИЗНЕС НА СВЯЗИ</span>
             <h1>
-              {page === "admin"
-                ? "Главная админка системы"
-                : page === "overview"
-                  ? "Всё под контролем."
-                  : page === "tags"
-                    ? "NFC и QR"
-                    : page === "pages"
-                      ? "Цифровые страницы"
-                      : page === "menus"
-                        ? "Электронное меню"
-                        : "Мои организации"}
+              {page === "subscription"
+                ? "Подписка"
+                : page === "admin"
+                  ? "Главная админка системы"
+                  : page === "overview"
+                    ? "Всё под контролем."
+                    : page === "tags"
+                      ? "NFC и QR"
+                      : page === "pages"
+                        ? "Цифровые страницы"
+                        : page === "menus"
+                          ? "Электронное меню"
+                          : "Мои организации"}
             </h1>
             <p>
-              {page === "admin"
-                ? "Пользователи, организации и публикации всей платформы."
-                : page === "overview"
-                  ? "Метки, ссылки и ваше рабочее пространство."
-                  : page === "tags"
-                    ? "Одна постоянная ссылка. Назначение выбираете вы."
-                    : page === "pages"
-                      ? "Страница вашего бизнеса — всё важное для гостей."
-                      : page === "menus"
-                        ? "Любимые блюда гостей — на расстоянии одного касания."
-                        : "Отдельное пространство для каждого бизнеса."}
+              {page === "subscription"
+                ? "Ваш тариф, срок действия и продление доступа."
+                : page === "admin"
+                  ? "Пользователи, организации и публикации всей платформы."
+                  : page === "overview"
+                    ? "Метки, ссылки и ваше рабочее пространство."
+                    : page === "tags"
+                      ? "Одна постоянная ссылка. Назначение выбираете вы."
+                      : page === "pages"
+                        ? "Страница вашего бизнеса — всё важное для гостей."
+                        : page === "menus"
+                          ? "Любимые блюда гостей — на расстоянии одного касания."
+                          : "Отдельное пространство для каждого бизнеса."}
             </p>
           </div>
-          {page !== "admin" && page !== "pages" && page !== "menus" && (
-            <button
-              className="button dark"
-              onClick={() => {
-                setError("");
-                setModal(page === "organizations" || !org ? "org" : "tag");
-              }}
-              disabled={page !== "organizations" && !!org && !session.is_staff}
-            >
-              <Plus size={18} />
-              {page === "organizations" || !org
-                ? "Создать организацию"
-                : "Добавить метку"}
-            </button>
-          )}
+          {page !== "subscription" &&
+            page !== "admin" &&
+            page !== "pages" &&
+            page !== "menus" && (
+              <button
+                className="button dark"
+                onClick={() => {
+                  setError("");
+                  setModal(page === "organizations" || !org ? "org" : "tag");
+                }}
+                disabled={
+                  page !== "organizations" && !!org && !session.is_staff
+                }
+              >
+                <Plus size={18} />
+                {page === "organizations" || !org
+                  ? "Создать организацию"
+                  : "Добавить метку"}
+              </button>
+            )}
         </header>
         {error && (
           <div className="error" role="alert">
@@ -414,6 +440,38 @@ function App() {
             <Check size={18} />
             {notice}
           </div>
+        )}
+        {page !== "subscription" &&
+          subscription &&
+          subscription.status !== "exempt" && (
+            <div className="subscription-banner" role="status">
+              <span>
+                {subscriptionStatuses[subscription.status]} · до{" "}
+                {subscriptionDate(subscription.expires_at)}
+                {!subscription.can_manage &&
+                  " · Данные сохранены. Продлите подписку для восстановления доступа."}
+              </span>
+              <button
+                className="text-link"
+                type="button"
+                onClick={() => {
+                  if (
+                    editorDirty &&
+                    !window.confirm(
+                      "Перейти к подписке? Несохранённые изменения будут потеряны.",
+                    )
+                  )
+                    return;
+                  setEditorDirty(false);
+                  setPage("subscription");
+                }}
+              >
+                Подписка и продление · год −20%
+              </button>
+            </div>
+          )}
+        {page === "subscription" && (
+          <SubscriptionView subscription={subscription} onRefresh={load} />
         )}
         {page === "admin" &&
           (session.is_system_admin ? (

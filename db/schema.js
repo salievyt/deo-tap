@@ -74,3 +74,17 @@ export const menuViews = sqliteTable('menu_views', {
   menuId: integer('menu_id').notNull().references(() => menus.id, {onDelete: 'cascade'}),
   day: text('day').notNull(), views: integer('views').notNull().default(0),
 }, table => [primaryKey({columns: [table.menuId, table.day]})]);
+
+export const subscriptions = sqliteTable('subscriptions', {
+  billingJson: text('billing_json'),
+  userId: text('user_id').primaryKey().references(() => users.id, {onDelete: 'cascade'}),
+  plan: text('plan').notNull().default('basic'),
+  status: text('status').notNull().default('trial'),
+  expiresAt: text('expires_at').notNull(),
+  createdAt: text('created_at').notNull(), updatedAt: text('updated_at').notNull(),
+}, table => [check('subscription_plan', sql`${table.plan} IN ('basic','smart','business')`), check('subscription_status', sql`${table.status} IN ('trial','active','suspended')`)]);
+export const subscriptionEvents = sqliteTable('subscription_events', {
+  id: text('id').primaryKey(), userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+  actorId: text('actor_id').notNull().references(() => users.id, {onDelete: 'restrict'}),
+  beforeJson: text('before_json'), afterJson: text('after_json').notNull(), createdAt: text('created_at').notNull(),
+}, table => [index('subscription_events_user_time_idx').on(table.userId,table.createdAt)]);

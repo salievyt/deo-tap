@@ -1,4 +1,6 @@
-import { isSystemAdmin } from './system-access.js';
+import { subscriptionQuote } from '../shared/subscription-pricing.js';
+import { PLANS, DAY, subscriptionData, accountSubscription, ensureSubscription, organizationSubscriptionActive } from './subscriptions.js';
+import { isSystemAdmin, SYSTEM_OWNER_EMAIL } from './system-access.js';
 import qrcode from 'qrcode-generator';
 import { appIdentity, appSessionData, handleAppAuth, renewAppSession } from './auth.js';
 
@@ -144,6 +146,7 @@ function publicBase(request, env) {
 }
 async function ensureUser(db, user) {
   await db.prepare('INSERT INTO users (id,email,created_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email').bind(user.id, user.email, now()).run();
+  await ensureSubscription(db, user.id);
 }
 async function limit(db, request, user, scope = 'write', maximum = 600, seconds = 3600) {
   const stamp = Math.floor(Date.now() / 1000);
@@ -262,6 +265,7 @@ async function organizationsApi(request, db, user, route) {
       return json(rows.results);
     }
     if (method === 'POST') {
+      if (!await organizationSubscriptionActive(db,org.id)) fail(402,'Подписка владельца организации неактивна.');
       requireRole(org, MANAGERS);
       const data = await payload(request), email = text(data.email, 'Email', 254, true).toLowerCase();
       if (!['admin', 'editor'].includes(data.role) || (data.role === 'admin' && org.role !== 'owner')) fail(403, 'Владелец может назначить администратора; администратор — редактора.');
@@ -290,6 +294,7 @@ async function contentApi(request, db, user, kind, route) {
   if (!route.length && method === 'POST') {
     const data = await payload(request), org = await organization(db, user, data.organization, MANAGERS);
     await resourceLimit(db, kind, org.id);
+    if (!await organizationSubscriptionActive(db,org.id)) fail(402,'Подписка владельца организации неактивна. Данные сохранены.');
     const content = kind === 'pages' ? pageContent(data) : menuContent(data);
     const key = randomId(), slug = randomCode(), stamp = now();
     await db.batch([
@@ -300,6 +305,7 @@ async function contentApi(request, db, user, kind, route) {
   }
   if (route.length < 1 || route.length > 2) fail(404, 'Маршрут не найден.');
   const row = await owned(db, user, kind, route[0]);
+  if (method !== 'GET' && !await organizationSubscriptionActive(db,row.organization_id)) fail(402,'Подписка владельца организации неактивна. Данные сохранены.');
   if (route.length === 1 && method === 'GET') return json(serializeContent(row, kind));
   if (kind === 'menus' && route.length === 2 && route[1] === 'stats' && method === 'GET') {
     const since = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
@@ -360,6 +366,7 @@ async function tagsApi(request, db, user, route, env) {
     if (!user.is_staff) fail(403, 'Физические метки регистрирует сотрудник DEO TAP.');
     const data = await payload(request), org = await organization(db, user, data.organization, MANAGERS);
     await resourceLimit(db, 'tags', org.id, 300);
+    if (!await organizationSubscriptionActive(db,org.id)) fail(402,'Подписка владельца организации неактивна.');
     const target = await tagsTarget(db, data, {}, org.id), key = randomId(), code = randomCode(), stamp = now();
     const row = {id: key, organization_id: org.id, public_code: code, status: 'draft', ...target, created_at: stamp, updated_at: stamp};
     await db.batch([
@@ -370,6 +377,7 @@ async function tagsApi(request, db, user, route, env) {
   }
   if (route.length < 1 || route.length > 2) fail(404, 'Маршрут не найден.');
   const row = await owned(db, user, 'tags', route[0]);
+  if (method !== 'GET' && !await organizationSubscriptionActive(db,row.organization_id)) fail(402,'Подписка владельца организации неактивна. Данные сохранены.');
   if (route.length === 1 && method === 'GET') return json(serializeTag(row));
   if (route.length === 1 && method === 'PATCH') {
     requireRole(row, MANAGERS);
@@ -410,8 +418,9 @@ function html(title, body, language = 'ru', accent = '#f08331', status = 200, ma
 function missing() { return html('Ссылка недоступна', '<div class="brand">DEO TAP</div><h1>Ссылка недоступна</h1><p class="description">Обратитесь к владельцу NFC-метки или QR-кода.</p>', 'ru', '#f08331', 404); }
 async function publicContent(request, db, kind, slug) {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return missing();
-  const row = await db.prepare(`SELECT id,published_json FROM ${kind} WHERE slug=? AND published_json IS NOT NULL`).bind(slug).first();
+  const row = await db.prepare(`SELECT id,organization_id,published_json FROM ${kind} WHERE slug=? AND published_json IS NOT NULL`).bind(slug).first();
   if (!row) return missing();
+  if (!await organizationSubscriptionActive(db,row.organization_id)) return subscriptionUnavailable();
   const content = parseContent(row, true);
   if (kind === 'pages') {
     const colors = {orange: '#f08331', forest: '#4b7656', graphite: '#555b66'};
@@ -440,6 +449,7 @@ async function redirectTag(db, code) {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(code)) return missing();
   const row = await db.prepare("SELECT * FROM tags WHERE public_code=? AND status='active'").bind(code).first();
   if (!row) return missing();
+  if (!await organizationSubscriptionActive(db,row.organization_id)) return subscriptionUnavailable();
   let target = row.target_url;
   if (row.target_page || row.target_menu) {
     const table = row.target_page ? 'pages' : 'menus';
@@ -469,6 +479,8 @@ export async function handleApi(request, env) {
     if (path === '/readyz') {
       await db.prepare('SELECT id FROM organizations LIMIT 1').first();
       await db.prepare('SELECT key FROM rate_limits LIMIT 1').first();
+      await db.prepare('SELECT user_id FROM subscriptions LIMIT 1').first();
+      await db.prepare('SELECT id FROM subscription_events LIMIT 1').first();
       return json({status: 'ready'});
     }
     if (publicMatch) {
@@ -526,6 +538,16 @@ export async function handleApi(request, env) {
       await limit(db, request, user);
     }
     await ensureUser(db, user);
+    if (route.join('/') === 'subscription') {
+      if (!['GET','HEAD'].includes(request.method)) fail(405,'Подписку изменяет только администратор системы.');
+      const sub=await accountSubscription(db,user.id);
+      const result=json({subscription:sub,plans:PLANS});
+      return request.method === 'HEAD' ? new Response(null,result) : result;
+    }
+    if (route[0] !== 'admin' && !['GET','HEAD'].includes(request.method)) {
+      const sub=await accountSubscription(db,user.id);
+      if (!sub?.can_manage) fail(402,'Подписка закончилась или приостановлена. Продлите её через DEO TAP. Данные сохранены и будут восстановлены после продления.');
+    }
     let result;
     if (route[0] === 'admin') result = await systemAdminApi(request, db, user, route.slice(1));
     else if (route[0] === 'uploads' && route.length === 1 && request.method === 'POST') result = await uploadPhoto(request, env, user);
@@ -545,6 +567,7 @@ async function uploadPhoto(request, env, user) {
   if (!env.BUCKET) fail(503, 'Загрузка фото временно недоступна.');
   const org = new URL(request.url).searchParams.get('organization');
   await organization(env.DB, user, org, EDITORS);
+  if (!await organizationSubscriptionActive(env.DB,org)) fail(402,'Подписка владельца организации неактивна.');
   await limit(env.DB, request, user, 'upload', 100);
   const type = request.headers.get('content-type');
   if (!['image/jpeg','image/png','image/webp'].includes(type)) fail(415, 'Поддерживаются JPG, PNG и WebP.');
@@ -590,6 +613,7 @@ async function systemAdminApi(request, db, user, route) {
   if (!isSystemAdmin(user)) fail(403, 'Главная админка доступна только владельцу системы.');
   const method = request.method === 'HEAD' ? 'GET' : request.method;
   const kind = route[0];
+  if (kind === 'subscriptions') return adminSubscriptionApi(request,db,user,route.slice(1));
   if (method === 'GET' && route.length === 1 && kind === 'overview') {
     const counts = {};
     for (const table of ['users','organizations','pages','menus','tags']) {
@@ -600,7 +624,8 @@ async function systemAdminApi(request, db, user, route) {
     return json(counts);
   }
   const lists = {
-    users: {from:'users r', select:'r.id,r.email,r.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.user_id=r.id) AS organizations', search:'r.email'},
+    users: {from:'users r LEFT JOIN subscriptions s ON s.user_id=r.id', select:`r.id,r.email,r.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.user_id=r.id) AS organizations,s.plan,s.status,s.expires_at,s.updated_at,s.billing_json,
+      CASE WHEN r.id='deo-managed-service' OR (substr(r.id,1,4)!='app_' AND lower(r.email)=?) OR EXISTS(SELECT 1 FROM auth_identities a WHERE a.user_id=r.id AND a.provider IN ('email','google') AND lower(a.email)=?) THEN 1 ELSE 0 END AS is_exempt`, search:'r.email'},
     organizations: {from:'organizations r', select:'r.*,(SELECT COUNT(*) FROM memberships m WHERE m.organization_id=r.id) AS members,(SELECT COUNT(*) FROM pages p WHERE p.organization_id=r.id) AS pages,(SELECT COUNT(*) FROM menus m WHERE m.organization_id=r.id) AS menus', search:'r.name'},
     pages: {from:'pages r JOIN organizations o ON o.id=r.organization_id', select:"r.id,r.organization_id,o.name AS organization,r.slug,json_extract(r.draft_json,'$.title') AS title,r.published_json IS NOT NULL AS published,r.updated_at,r.created_at", search:"json_extract(r.draft_json,'$.title') || ' ' || o.name"},
     menus: {from:'menus r JOIN organizations o ON o.id=r.organization_id', select:"r.id,r.organization_id,o.name AS organization,r.slug,json_extract(r.draft_json,'$.title') AS title,COALESCE(json_extract(r.draft_json,'$.kind'),'menu') AS kind,r.published_json IS NOT NULL AS published,r.updated_at,r.created_at", search:"json_extract(r.draft_json,'$.title') || ' ' || o.name"},
@@ -615,7 +640,8 @@ async function systemAdminApi(request, db, user, route) {
     const config = lists[kind], pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
     const filter = ` WHERE ${config.search} LIKE ? ESCAPE '\\'`;
     const total = await db.prepare(`SELECT COUNT(*) AS count FROM ${config.from}${filter}`).bind(pattern).first();
-    const rows = await db.prepare(`SELECT ${config.select} FROM ${config.from}${filter} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?`).bind(pattern, offset).all();
+    const rows = await db.prepare(`SELECT ${config.select} FROM ${config.from}${filter} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?`).bind(...(kind === 'users' ? [SYSTEM_OWNER_EMAIL,SYSTEM_OWNER_EMAIL] : []),pattern, offset).all();
+    if (kind === 'users') rows.results = rows.results.map(row => ({id:row.id,email:row.email,created_at:row.created_at,organizations:row.organizations,subscription:subscriptionData({...row,user_id:row.id})}));
     return json({results:rows.results,total:total.count});
   }
   if (kind === 'organizations' && route.length === 2 && method === 'PATCH') {
@@ -673,4 +699,47 @@ async function systemAdminApi(request, db, user, route) {
     return json({ok:true});
   }
   fail(404,'Маршрут админки не найден.');
+}
+
+function subscriptionUnavailable() { return html('Временно недоступно','<h1>Страница временно недоступна</h1><p>Обратитесь к представителю бизнеса. Страница снова откроется после возобновления доступа.</p>','ru','#f08331',402); }
+
+async function adminSubscriptionApi(request,db,actor,route) {
+  if (route.length !== 1) fail(404,'Аккаунт не найден.');
+  let userId;try {userId=decodeURIComponent(route[0]);}catch{fail(400,'Некорректный аккаунт.');}
+  const current=await accountSubscription(db,userId);
+  if (!current) fail(404,'Аккаунт не найден.');
+  if (['GET','HEAD'].includes(request.method)) {
+    const events=await db.prepare('SELECT e.id,e.before_json,e.after_json,e.created_at,u.email AS actor FROM subscription_events e JOIN users u ON u.id=e.actor_id WHERE e.user_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 20').bind(userId).all();
+    return json({subscription:current,events:events.results});
+  }
+  if (request.method !== 'PATCH') fail(405,'Метод не поддерживается.');
+  if (current.is_exempt) fail(409,'У владельца системы и служебного аккаунта постоянный доступ.');
+  const data=await payload(request);
+  if (!Object.hasOwn(data,'if_updated_at') || data.if_updated_at !== current.updated_at) fail(409,'Подписка изменена другим администратором. Откройте её заново.');
+  const plan=data.plan ?? current.plan;
+  if (!Object.hasOwn(PLANS,plan)) fail(400,'Выберите Basic, Smart или Business.');
+  let status=data.status,expires=data.expires_at,billing=current.billing;
+  if (data.action === 'extend') {
+    if (!Number.isInteger(data.days) || data.days < 1 || data.days > 3650) fail(400,'Укажите от 1 до 3650 дней.');
+    status='active';expires=new Date(Math.max(Date.now(),Date.parse(current.expires_at))+data.days*DAY).toISOString();
+  } else if (data.action === 'purchase') {
+    if (!['monthly','yearly'].includes(data.period)) fail(400,'Выберите месяц или год.');
+    if (data.paid_confirmed !== true) fail(400,'Подтвердите получение оплаты.');
+    billing=subscriptionQuote(priceToCents(data.monthly_price),data.period);
+    status='active';expires=new Date(Math.max(Date.now(),current.stored_status === 'trial' ? 0 : Date.parse(current.expires_at))+billing.days*DAY).toISOString();
+  } else if (data.action !== undefined) fail(400,'Неизвестное действие.');
+  if (!['trial','active','suspended'].includes(status)) fail(400,'Выберите статус подписки.');
+  if (typeof expires !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(expires) || !Number.isFinite(Date.parse(expires)) || new Date(expires).toISOString() !== expires) fail(400,'Укажите корректный срок действия.');
+  if (status !== 'suspended' && Date.parse(expires) <= Date.now()) fail(400,'Для действующей подписки срок должен быть в будущем.');
+  const note=text(data.note ?? '', 'Комментарий',500);
+  const stamp=new Date(Math.max(Date.now(),Date.parse(current.updated_at || 0)+1 || 0)).toISOString();
+  const change=current.updated_at
+    ? db.prepare('UPDATE subscriptions SET plan=?,status=?,expires_at=?,billing_json=?,updated_at=? WHERE user_id=? AND updated_at=?').bind(plan,status,expires,billing ? JSON.stringify(billing) : null,stamp,userId,current.updated_at)
+    : db.prepare('INSERT INTO subscriptions(user_id,plan,status,expires_at,billing_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING').bind(userId,plan,status,expires,billing ? JSON.stringify(billing) : null,stamp,stamp);
+  const result=await db.batch([
+    change,
+    db.prepare('INSERT INTO subscription_events(id,user_id,actor_id,before_json,after_json,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(randomCode(),userId,actor.id,JSON.stringify({plan:current.plan,status:current.status,expires_at:current.expires_at}),JSON.stringify({action:data.action || 'set',plan,status,expires_at:expires,billing,note}),stamp),
+  ]);
+  if (!result[0].meta.changes) fail(409,'Подписка изменена другим администратором. Откройте её заново.');
+  return json({subscription:await accountSubscription(db,userId)});
 }

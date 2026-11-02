@@ -448,3 +448,78 @@ test('system admin has cross-tenant lists and audited controls without changing 
   const service=new ServiceClient(db);
   assert.equal((await service.request('/api/v1/admin/overview')).status,403);
 });
+
+test('account subscriptions expire without deleting snapshots and restore every public route exactly', async () => {
+  const db=new LocalD1(),customer=new Client(db),admin=new Client(db,'platform-owner','salievyt@gmail.com'),visitor=new Client(db,null);
+  const org=await customer.createOrg(),page=await customer.createPage(org);
+  const menu=await (await customer.request('/api/v1/menus','POST',menuData(org))).json();
+  await customer.request(`/api/v1/pages/${page.id}/publish`,'POST');await customer.request(`/api/v1/menus/${menu.id}/publish`,'POST');
+  db.sqlite.prepare('INSERT INTO tags(id,organization_id,public_code,name,status,target_url,chip_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(9951,org.id,'subscription-tag-123','Метка','active','https://example.net','','2026-11-02','2026-11-02');
+  const beforePage=db.sqlite.prepare('SELECT * FROM pages WHERE id=?').get(page.id),beforeMenu=db.sqlite.prepare('SELECT * FROM menus WHERE id=?').get(menu.id);
+  const originalPage=await (await visitor.request(`/p/${page.slug}`)).text(),originalMenu=await (await visitor.request(`/m/${menu.slug}`)).text();
+  const first=await (await customer.request('/api/v1/subscription')).json();
+  assert.equal(first.subscription.status,'trial');
+  assert.equal((await customer.request('/api/v1/subscription','PATCH',{status:'active'})).status,405);
+  db.sqlite.prepare("UPDATE subscriptions SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id=?").run(customer.user);
+  await customer.session();
+  const expired=await (await customer.request('/api/v1/subscription?user_id=platform-owner')).json();
+  assert.equal(expired.subscription.user_id,customer.user);assert.equal(expired.subscription.status,'expired');
+  assert.equal((await customer.request(`/api/v1/pages/${page.id}`,'PATCH',{title:'Cannot change'})).status,402);
+  assert.equal((await customer.request('/api/v1/organizations','POST',{name:'No bypass'})).status,402);
+  assert.equal((await customer.request('/api/v1/pages')).status,200);
+  for(const path of [`/p/${page.slug}`,`/m/${menu.slug}`,'/t/subscription-tag-123']) {
+    const response=await visitor.request(path);assert.equal(response.status,402);assert.equal(response.headers.get('Cache-Control'),'no-store');
+  }
+  await admin.session();
+  const url=`/api/v1/admin/subscriptions/${encodeURIComponent(customer.user)}`;
+  assert.equal((await customer.request(url)).status,403);
+  assert.equal((await customer.request(url,'PATCH',{action:'extend',days:365,if_updated_at:expired.subscription.updated_at})).status,403);
+  const current=await (await admin.request(url)).json();
+  const restored=await admin.request(url,'PATCH',{action:'extend',days:30,plan:'smart',if_updated_at:current.subscription.updated_at,note:'После оплаты'});
+  assert.equal(restored.status,200,await restored.clone().text());
+  assert.equal((await restored.json()).subscription.status,'active');
+  assert.equal(await (await visitor.request(`/p/${page.slug}`)).text(),originalPage);
+  assert.equal(await (await visitor.request(`/m/${menu.slug}`)).text(),originalMenu);
+  assert.equal((await visitor.request('/t/subscription-tag-123')).status,302);
+  assert.deepEqual(db.sqlite.prepare('SELECT * FROM pages WHERE id=?').get(page.id),beforePage);
+  assert.deepEqual(db.sqlite.prepare('SELECT * FROM menus WHERE id=?').get(menu.id),beforeMenu);
+  assert.equal(db.sqlite.prepare('SELECT status FROM tags WHERE id=9951').get().status,'active');
+  const events=await (await admin.request(url)).json();assert.equal(events.events.length,1);
+  assert.equal(JSON.parse(events.events[0].after_json).note,'После оплаты');
+  assert.equal((await admin.request(url,'PATCH',{action:'extend',days:30,if_updated_at:current.subscription.updated_at})).status,409);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS count FROM subscription_events').get().count,1);
+});
+
+test('annual purchase applies twenty percent on the server, records payment and keeps remaining paid time', async () => {
+  const db=new LocalD1(),customer=new Client(db),admin=new Client(db,'platform-owner','salievyt@gmail.com');
+  await customer.session();await admin.session();
+  const url=`/api/v1/admin/subscriptions/${customer.user}`;
+  const initial=(await (await admin.request(url)).json()).subscription;
+  const input={action:'purchase',period:'yearly',monthly_price:'1000.00',plan:'business',paid_confirmed:true,if_updated_at:initial.updated_at,total_cents:1,discount_percent:99};
+  assert.equal((await admin.request(url,'PATCH',{...input,paid_confirmed:false})).status,400);
+  assert.equal((await admin.request(url,'PATCH',{...input,monthly_price:'12.123'})).status,400);
+  const response=await admin.request(url,'PATCH',input);assert.equal(response.status,200,await response.clone().text());
+  const paid=(await response.json()).subscription;
+  assert.equal(paid.billing.total_cents,960000);assert.equal(paid.billing.list_price_cents,1200000);assert.equal(paid.billing.discount_percent,20);
+  assert.ok(Math.abs(Date.parse(paid.expires_at)-Date.now()-365*86400000)<3000);
+  const own=(await (await customer.request('/api/v1/subscription')).json()).subscription;
+  assert.equal(own.quotes.find(q=>q.period==='yearly').total_cents,960000);
+  const second=await admin.request(url,'PATCH',{...input,period:'monthly',if_updated_at:paid.updated_at});
+  const renewed=(await second.json()).subscription;
+  assert.equal(Date.parse(renewed.expires_at)-Date.parse(paid.expires_at),30*86400000);
+  assert.equal(renewed.billing.total_cents,100000);assert.equal(renewed.billing.discount_percent,0);
+  const suspended=await admin.request(url,'PATCH',{plan:'business',status:'suspended',expires_at:renewed.expires_at,if_updated_at:renewed.updated_at});
+  assert.equal((await suspended.json()).subscription.status,'suspended');
+  assert.equal((await customer.request('/api/v1/organizations','POST',{name:'blocked'})).status,402);
+  assert.equal((await admin.request('/api/v1/admin/subscriptions/platform-owner','PATCH',{action:'extend',days:30,if_updated_at:null})).status,409);
+});
+
+test('an active collaborator cannot bypass an expired organization owner subscription', async()=>{
+  const db=new LocalD1(),owner=new Client(db),member=new Client(db,'team','team@example.net');
+  const org=await owner.createOrg(),page=await owner.createPage(org);await member.session();
+  await owner.request(`/api/v1/organizations/${org.id}/members`,'POST',{email:member.email,role:'admin'});
+  db.sqlite.prepare("UPDATE subscriptions SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id=?").run(owner.user);
+  assert.equal((await member.request(`/api/v1/pages/${page.id}`,'PATCH',{title:'Bypass'})).status,402);
+  assert.equal((await member.request('/api/v1/pages','POST',{organization:org.id,title:'Bypass',blocks:[]})).status,402);
+  assert.equal((await member.request(`/api/v1/pages/${page.id}`)).status,200);
+});

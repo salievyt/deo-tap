@@ -22,6 +22,20 @@
       "when": 1793006511019,
       "tag": "0002_awesome_pestilence",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1793589014482,
+      "tag": "0003_demonic_maximus",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1793589111640,
+      "tag": "0004_nostalgic_wallflower",
+      "breakpoints": true
     }
   ]
 }

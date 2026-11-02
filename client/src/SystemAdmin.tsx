@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Search, ShieldCheck, ArrowUpRight, X } from "lucide-react";
+import {
+  SubscriptionEditor,
+  subscriptionStatuses,
+  type Subscription,
+} from "./Subscription";
 import { api } from "./api";
 import "./systemAdmin.css";
 
@@ -26,6 +31,7 @@ type Row = {
   entity_id?: number;
   entity_type?: string;
   changes_json?: string;
+  subscription?: Subscription;
 };
 type Listing = { results: Row[]; total: number };
 type Member = { id: string; email: string; role: "owner" | "admin" | "editor" };
@@ -76,6 +82,7 @@ export function SystemAdmin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [subscriptionUser, setSubscriptionUser] = useState<string | null>(null);
   const [members, setMembers] = useState<Members | null>(null);
   useEffect(() => {
     let current = true;
@@ -173,6 +180,7 @@ export function SystemAdmin() {
               setQuery("");
               setSearch("");
               setMembers(null);
+              setSubscriptionUser(null);
               setNotice("");
             }}
           >
@@ -227,6 +235,14 @@ export function SystemAdmin() {
         <p className="success" role="status">
           {notice}
         </p>
+      )}
+      {subscriptionUser && (
+        <SubscriptionEditor
+          key={subscriptionUser}
+          userId={subscriptionUser}
+          onClose={() => setSubscriptionUser(null)}
+          onSaved={() => setRevision((v) => v + 1)}
+        />
       )}
       {members && (
         <section
@@ -365,6 +381,19 @@ export function SystemAdmin() {
                           </span>
                         ) : section === "users" ? (
                           <span>
+                            {row.subscription && (
+                              <>
+                                <strong>
+                                  {
+                                    subscriptionStatuses[
+                                      row.subscription.status
+                                    ]
+                                  }
+                                </strong>{" "}
+                                · {row.subscription.plan.toUpperCase()}
+                                <br />
+                              </>
+                            )}
                             {row.organizations} организаций · с{" "}
                             {date(row.created_at)}
                           </span>
@@ -430,9 +459,17 @@ export function SystemAdmin() {
                           ) : section === "audit" ? (
                             date(row.created_at)
                           ) : section === "users" ? (
-                            <span className="helper">
-                              Доступ задаётся в участниках организации
-                            </span>
+                            <button
+                              type="button"
+                              className="text-link"
+                              disabled={busy}
+                              onClick={() => {
+                                setSubscriptionUser(String(row.id));
+                                setMembers(null);
+                              }}
+                            >
+                              Управлять подпиской
+                            </button>
                           ) : (
                             <>
                               {section !== "tags" && !!row.published && (
