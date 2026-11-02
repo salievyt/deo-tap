@@ -1,3 +1,8 @@
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import { type Plan } from "./PlanEditor";
+import { FEATURES } from "../../shared/plan-policy.js";
+import { subscriptionQuote } from "../../shared/subscription-pricing.js";
 import {
   ArrowUpRight,
   Check,
@@ -72,6 +77,22 @@ export function GettingStarted() {
   );
 }
 export function Pricing() {
+  const [catalog, setCatalog] = useState<Plan[]>([]);
+  useEffect(() => {
+    let current = true;
+    api<{ plans: Plan[] }>("plans")
+      .then((r) => {
+        if (current) setCatalog(r.plans);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, []);
+  const priceLabel = (cents: number) =>
+    new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(
+      cents / 100,
+    ) + " сом";
   const plans = [
     {
       name: "Basic",
@@ -116,7 +137,7 @@ export function Pricing() {
   return (
     <section id="pricing" className="pricing-section">
       <div className="pricing-heading">
-        <span className="eyebrow">БУДУЩИЕ ТАРИФЫ DEO TAP</span>
+        <span className="eyebrow">ТАРИФЫ DEO TAP</span>
         <h2>
           Начните с нужного.
           <br />
@@ -128,42 +149,76 @@ export function Pricing() {
         </p>
       </div>
       <div className="pricing-grid">
-        {plans.map((p) => (
-          <article
-            className={`glass pricing-card ${p.highlight ? "featured-plan" : ""}`}
-            key={p.name}
-          >
-            <span className="plan-tag">{p.tag}</span>
-            <div className="plan-name">
-              {p.name}
-              {p.highlight && <span>Для кафе</span>}
-            </div>
-            <h3>{p.title}</h3>
-            <p className="plan-description">{p.detail}</p>
-            <div className="plan-price">{p.price}</div>
-            <ul>
-              {p.features.map((f) => (
-                <li key={f}>
-                  <Check size={17} />
-                  {f}
-                </li>
-              ))}
-            </ul>
-            <a
-              className={`button ${p.highlight ? "plan-cta" : "secondary"}`}
-              href="#pilot"
+        {plans.map((original) => {
+          const config = catalog.find(
+            (c) => c.id === original.name.toLowerCase(),
+          );
+          const p = config?.updated_at
+            ? {
+                ...original,
+                name: config.name,
+                detail: config.description || original.detail,
+                price:
+                  config.monthly_price_cents === null
+                    ? "По согласованию"
+                    : priceLabel(config.monthly_price_cents) + " / месяц",
+                features: Object.entries(FEATURES)
+                  .filter(
+                    ([key]) => config.features[key as keyof typeof FEATURES],
+                  )
+                  .map(([, label]) => label),
+              }
+            : original;
+          return (
+            <article
+              className={`glass pricing-card ${p.highlight ? "featured-plan" : ""}`}
+              key={p.name}
             >
-              Посмотреть пилот <ArrowUpRight size={17} />
-            </a>
-          </article>
-        ))}
+              <span className="plan-tag">{p.tag}</span>
+              <div className="plan-name">
+                {p.name}
+                {p.highlight && <span>Для кафе</span>}
+              </div>
+              <h3>{p.title}</h3>
+              <p className="plan-description">{p.detail}</p>
+              <div className="plan-price">{p.price}</div>
+              {config?.monthly_price_cents != null && (
+                <p>
+                  Год:{" "}
+                  {priceLabel(
+                    subscriptionQuote(config.monthly_price_cents, "yearly")
+                      .total_cents,
+                  )}{" "}
+                  · −20%
+                </p>
+              )}
+              <ul>
+                {p.features.map((f) => (
+                  <li key={f}>
+                    <Check size={17} />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+              {config?.enabled === false ? (
+                <p className="badge">Подключение закрыто</p>
+              ) : (
+                <a
+                  className={`button ${p.highlight ? "plan-cta" : "secondary"}`}
+                  href="#pilot"
+                >
+                  Согласовать подключение <ArrowUpRight size={17} />
+                </a>
+              )}
+            </article>
+          );
+        })}
       </div>
       <p className="pricing-note">
         При оплате подписки за год действует скидка 20% от стоимости 12 месяцев.
-        Подключение — вручную после согласования цены и оплаты. Тарифная линейка
-        предварительная: цены, состав функций и лимиты подписок будут
-        опубликованы перед их запуском. Подписки пока не подключаются. Цифровой
-        пилот оплачивается разово на согласованных условиях.
+        Подключение — вручную после согласования цены и оплаты. Состав функций и
+        цены задаёт DEO TAP. Цифровой пилот оплачивается отдельно на
+        согласованных условиях.
       </p>
     </section>
   );

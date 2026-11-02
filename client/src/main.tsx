@@ -475,7 +475,7 @@ function App() {
         )}
         {page === "admin" &&
           (session.is_system_admin ? (
-            <SystemAdmin />
+            <SystemAdmin onDirty={setEditorDirty} />
           ) : (
             <div className="error" role="alert">
               Главная админка доступна только владельцу системы.

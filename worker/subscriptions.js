@@ -1,3 +1,4 @@
+import {getPlan,applyPlan} from './plan-policy.js';
 import { subscriptionQuote } from '../shared/subscription-pricing.js';
 import { SYSTEM_OWNER_EMAIL } from './system-access.js';
 export const PLANS = {basic:'Basic',smart:'Smart',business:'Business'};
@@ -13,13 +14,15 @@ export function subscriptionData(row, time = Date.now()) {
 }
 export async function accountSubscription(db, userId) {
   // Verified identity email is authoritative for app users; profile text is not.
-  const row = await db.prepare(`SELECT u.id AS user_id,u.email,u.created_at,s.plan,s.status,s.expires_at,s.updated_at,s.billing_json,
+  const row = await db.prepare(`SELECT u.id AS user_id,u.email,u.created_at,s.plan,s.status,s.expires_at,s.updated_at,s.billing_json,s.feature_overrides_json,
     CASE WHEN u.id='deo-managed-service' OR
       (substr(u.id,1,4)!='app_' AND lower(u.email)=?) OR
       EXISTS(SELECT 1 FROM auth_identities a WHERE a.user_id=u.id AND a.provider IN ('email','google') AND lower(a.email)=?)
     THEN 1 ELSE 0 END AS is_exempt
     FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id WHERE u.id=?`).bind(SYSTEM_OWNER_EMAIL,SYSTEM_OWNER_EMAIL,userId).first();
-  return row ? {...row,...subscriptionData(row)} : null;
+  if (!row) return null;
+  const sub={...row,...subscriptionData(row)};
+  return applyPlan(sub,await getPlan(db,sub.plan),row.feature_overrides_json ? JSON.parse(row.feature_overrides_json) : {});
 }
 export async function ensureSubscription(db,userId) {
   const sub = await accountSubscription(db,userId);
@@ -28,11 +31,11 @@ export async function ensureSubscription(db,userId) {
   await db.prepare("INSERT INTO subscriptions(user_id,plan,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING").bind(userId,sub.plan,'trial',sub.expires_at,stamp,stamp).run();
   return accountSubscription(db,userId);
 }
-export async function organizationSubscriptionActive(db, orgId) {
+export async function organizationSubscriptionActive(db, orgId, feature = null) {
   const owners=await db.prepare("SELECT user_id FROM memberships WHERE organization_id=? AND role='owner'").bind(orgId).all();
   for (const owner of owners.results) {
     const sub=await accountSubscription(db,owner.user_id);
-    if (sub?.can_manage) return true;
+    if (sub?.can_manage && (!feature || sub.features[feature])) return true;
   }
   return false;
 }

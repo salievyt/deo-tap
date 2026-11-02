@@ -523,3 +523,67 @@ test('an active collaborator cannot bypass an expired organization owner subscri
   assert.equal((await member.request('/api/v1/pages','POST',{organization:org.id,title:'Bypass',blocks:[]})).status,402);
   assert.equal((await member.request(`/api/v1/pages/${page.id}`)).status,200);
 });
+
+test('admin edits plan prices, capabilities and limits with optimistic locking and immutable payment history',async()=>{
+ const db=new LocalD1(),admin=new Client(db,'platform-owner','salievyt@gmail.com'),user=new Client(db),guest=new Client(db,null);
+ const org=await user.createOrg();await admin.session();
+ const initial=(await (await admin.request('/api/v1/admin/plans')).json()).plans.find(p=>p.id==='basic');
+ const body={name:'Базовый',description:'Для небольшого бизнеса',monthly_price:'1000.00',enabled:true,features:{...initial.features,stores:false,analytics:false,qr:false},limits:{...initial.limits,pages:1},if_updated_at:initial.updated_at};
+ assert.equal((await user.request('/api/v1/admin/plans/basic','PATCH',body)).status,403);
+ assert.equal((await admin.request('/api/v1/admin/plans/basic','PATCH',body,{'X-CSRFToken':'wrong'})).status,403);
+ assert.equal((await admin.request('/api/v1/admin/plans/basic','PATCH',{...body,features:{...body.features,hack:true}})).status,400);
+ const saved=await admin.request('/api/v1/admin/plans/basic','PATCH',body);assert.equal(saved.status,200,await saved.clone().text());
+ const plan=(await saved.json()).plan;assert.equal(plan.monthly_price_cents,100000);
+ assert.equal((await admin.request('/api/v1/admin/plans/basic','PATCH',body)).status,409);
+ const publicPlans=(await (await guest.request('/api/v1/plans')).json()).plans;assert.equal(publicPlans.find(p=>p.id==='basic').name,'Базовый');
+ const sub=(await (await user.request('/api/v1/subscription')).json()).subscription;assert.equal(sub.quotes.find(q=>q.period==='yearly').total_cents,960000);
+ const page=await user.createPage(org);
+ assert.equal((await user.request('/api/v1/pages','POST',{organization:org.id,title:'Over limit',blocks:[]})).status,409);
+ const store={...menuData(org),kind:'store',order_phone:'996700123456'};
+ assert.equal((await user.request('/api/v1/menus','POST',store)).status,403);
+ const menu=await (await user.request('/api/v1/menus','POST',menuData(org))).json();
+ assert.equal((await user.request(`/api/v1/menus/${menu.id}`,'PATCH',{kind:'store',order_phone:'996700123456'})).status,403);
+ assert.equal((await user.request(`/api/v1/menus/${menu.id}/stats`)).status,403);
+ assert.equal((await user.request(`/api/v1/pages/${page.id}/qr`)).status,403);
+ const path=`/api/v1/admin/subscriptions/${user.user}`;
+ let account=(await (await admin.request(path)).json()).subscription;
+ const pay=await admin.request(path,'PATCH',{action:'purchase',plan:'basic',period:'yearly',paid_confirmed:true,if_updated_at:account.updated_at});
+ assert.equal(pay.status,200,await pay.clone().text());account=(await pay.json()).subscription;assert.equal(account.billing.total_cents,960000);
+ await admin.request('/api/v1/admin/plans/basic','PATCH',{...body,monthly_price:'2000.00',if_updated_at:plan.updated_at});
+ const updated=(await (await user.request('/api/v1/subscription')).json()).subscription;
+ assert.equal(updated.billing.total_cents,960000);assert.equal(updated.quotes.find(q=>q.period==='yearly').total_cents,1920000);
+ const history=await (await admin.request('/api/v1/admin/plans/basic')).json();assert.equal(history.events.length,2);
+ assert.equal(JSON.parse(history.events[0].after_json).monthly_price_cents,200000);
+});
+
+test('per-account overrides deny server operations and restore public access without changing content',async()=>{
+ const db=new LocalD1(),admin=new Client(db,'platform-owner','salievyt@gmail.com'),user=new Client(db),guest=new Client(db,null);
+ const org=await user.createOrg(),page=await user.createPage(org);await user.request(`/api/v1/pages/${page.id}/publish`,'POST');await admin.session();
+ const original=await (await guest.request(`/p/${page.slug}`)).text();const path=`/api/v1/admin/subscriptions/${user.user}`;
+ let current=(await (await admin.request(path)).json()).subscription;
+ const change=await admin.request(path,'PATCH',{action:'permissions',feature_overrides:{pages:false,publishing:false,public_access:false,uploads:false,team:false},if_updated_at:current.updated_at});assert.equal(change.status,200,await change.clone().text());
+ current=(await change.json()).subscription;assert.equal(current.features.pages,false);
+ assert.equal((await user.request(`/api/v1/pages/${page.id}`,'PATCH',{title:'Forbidden'})).status,403);
+ assert.equal((await user.request(`/api/v1/pages/${page.id}/publish`,'POST')).status,403);
+ assert.equal((await user.request(`/api/v1/organizations/${org.id}/members`)).status,403);
+ assert.equal((await guest.request(`/p/${page.slug}`)).status,402);
+ assert.equal((await user.request(`/api/v1/pages/${page.id}`)).status,200);
+ const reset=await admin.request(path,'PATCH',{action:'permissions',feature_overrides:{},if_updated_at:current.updated_at});assert.equal(reset.status,200);
+ assert.equal(await (await guest.request(`/p/${page.slug}`)).text(),original);
+ assert.equal((await user.request(`/api/v1/pages/${page.id}`,'PATCH',{title:'Allowed'})).status,200);
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS count FROM subscription_events').get().count,2);
+});
+
+test('individual allow overrides a plan ban; publication restriction also covers live availability',async()=>{
+ const db=new LocalD1(),user=new Client(db),admin=new Client(db,'platform-owner','salievyt@gmail.com');const org=await user.createOrg();await admin.session();
+ const menu=await (await user.request('/api/v1/menus','POST',menuData(org))).json();await user.request(`/api/v1/menus/${menu.id}/publish`,'POST');
+ const initial=(await (await admin.request('/api/v1/admin/plans')).json()).plans.find(p=>p.id==='basic');
+ const plan={name:initial.name,description:'',monthly_price:null,enabled:true,features:{...initial.features,stores:false,publishing:false,uploads:false},limits:initial.limits,if_updated_at:initial.updated_at};
+ assert.equal((await admin.request('/api/v1/admin/plans/basic','PATCH',plan)).status,200);
+ const availability=await (await user.request(`/api/v1/menus/${menu.id}/availability`)).json();
+ assert.equal((await user.request(`/api/v1/menus/${menu.id}/availability`,'PATCH',{version:availability.version,category:0,item:0,available:false})).status,403);
+ assert.equal((await user.request(`/api/v1/uploads?organization=${org.id}`,'POST',{})).status,403);
+ const path=`/api/v1/admin/subscriptions/${user.user}`,sub=(await (await admin.request(path)).json()).subscription;
+ assert.equal((await admin.request(path,'PATCH',{action:'permissions',feature_overrides:{stores:true},if_updated_at:sub.updated_at})).status,200);
+ assert.equal((await user.request('/api/v1/menus','POST',{...menuData(org),kind:'store',order_phone:'996700123456'})).status,201);
+});

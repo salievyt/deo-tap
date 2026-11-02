@@ -76,6 +76,7 @@ export const menuViews = sqliteTable('menu_views', {
 }, table => [primaryKey({columns: [table.menuId, table.day]})]);
 
 export const subscriptions = sqliteTable('subscriptions', {
+  featureOverridesJson:text('feature_overrides_json'),
   billingJson: text('billing_json'),
   userId: text('user_id').primaryKey().references(() => users.id, {onDelete: 'cascade'}),
   plan: text('plan').notNull().default('basic'),
@@ -88,3 +89,13 @@ export const subscriptionEvents = sqliteTable('subscription_events', {
   actorId: text('actor_id').notNull().references(() => users.id, {onDelete: 'restrict'}),
   beforeJson: text('before_json'), afterJson: text('after_json').notNull(), createdAt: text('created_at').notNull(),
 }, table => [index('subscription_events_user_time_idx').on(table.userId,table.createdAt)]);
+
+export const subscriptionPlans = sqliteTable('subscription_plans', {
+  id: text('id').primaryKey(), name:text('name').notNull(), description:text('description').notNull().default(''),
+  monthlyPriceCents:integer('monthly_price_cents'), enabled:integer('enabled').notNull().default(1),
+  featuresJson:text('features_json').notNull(), limitsJson:text('limits_json').notNull(), updatedAt:text('updated_at').notNull(),
+}, table => [check('plan_price_nonnegative', sql`${table.monthlyPriceCents} IS NULL OR ${table.monthlyPriceCents} >= 0`),check('plan_enabled_boolean',sql`${table.enabled} IN (0,1)`)]);
+export const planEvents = sqliteTable('plan_events', {
+  id:text('id').primaryKey(),planId:text('plan_id').notNull(),actorId:text('actor_id').notNull().references(()=>users.id,{onDelete:'restrict'}),
+  beforeJson:text('before_json'),afterJson:text('after_json').notNull(),createdAt:text('created_at').notNull(),
+},table=>[index('plan_events_time_idx').on(table.planId,table.createdAt)]);

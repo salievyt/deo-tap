@@ -5,10 +5,12 @@ import {
   subscriptionStatuses,
   type Subscription,
 } from "./Subscription";
+import { PlanEditor } from "./PlanEditor";
 import { api } from "./api";
 import "./systemAdmin.css";
 
-type Section = "organizations" | "users" | "pages" | "menus" | "tags" | "audit";
+type Section =
+  "organizations" | "users" | "pages" | "menus" | "tags" | "audit" | "plans";
 type Row = {
   id: number | string;
   name?: string;
@@ -43,6 +45,7 @@ const sections: [Section, string][] = [
   ["menus", "Меню и магазины"],
   ["tags", "NFC и QR"],
   ["audit", "Журнал действий"],
+  ["plans", "Тарифы и возможности"],
 ];
 const roles = { owner: "Владелец", admin: "Администратор", editor: "Редактор" };
 const statuses: Record<string, string> = {
@@ -70,7 +73,16 @@ const actions: Record<string, string> = {
 function date(value: string) {
   return new Date(value).toLocaleString("ru-RU");
 }
-export function SystemAdmin() {
+export function SystemAdmin({
+  onDirty,
+}: {
+  onDirty: (dirty: boolean) => void;
+}) {
+  const [planDirty, setPlanDirty] = useState(false);
+  useEffect(() => {
+    onDirty(planDirty);
+    return () => onDirty(false);
+  }, [planDirty, onDirty]);
   const [section, setSection] = useState<Section>("organizations");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -91,7 +103,7 @@ export function SystemAdmin() {
     Promise.all([
       api<Record<string, number>>("admin/overview"),
       api<Listing>(
-        `admin/${section}?q=${encodeURIComponent(query)}&offset=${offset}`,
+        `admin/${section === "plans" ? "users" : section}?q=${encodeURIComponent(query)}&offset=${offset}`,
       ),
     ])
       .then(([summary, list]) => {
@@ -175,6 +187,14 @@ export function SystemAdmin() {
             aria-pressed={section === key}
             disabled={busy}
             onClick={() => {
+              if (
+                planDirty &&
+                !window.confirm(
+                  "Переключить раздел? Несохранённые изменения тарифа будут потеряны.",
+                )
+              )
+                return;
+              setPlanDirty(false);
               setSection(key);
               setOffset(0);
               setQuery("");
@@ -188,37 +208,40 @@ export function SystemAdmin() {
           </button>
         ))}
       </div>
-      <form
-        className="system-search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setQuery(search.trim());
-          setOffset(0);
-        }}
-      >
-        <label>
-          <span className="sr-only">Поиск в выбранном разделе</span>
-          <input
-            value={search}
-            maxLength={200}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Поиск по названию или email"
-          />
-        </label>
-        <button className="button secondary" disabled={busy}>
-          <Search size={17} />
-          Найти
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          disabled={busy || loading}
-          onClick={() => setRevision((v) => v + 1)}
+      {section !== "plans" && (
+        <form
+          className="system-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setQuery(search.trim());
+            setOffset(0);
+          }}
         >
-          <RefreshCw size={17} />
-          Обновить
-        </button>
-      </form>
+          <label>
+            <span className="sr-only">Поиск в выбранном разделе</span>
+            <input
+              value={search}
+              maxLength={200}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Поиск по названию или email"
+            />
+          </label>
+          <button className="button secondary" disabled={busy}>
+            <Search size={17} />
+            Найти
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || loading}
+            onClick={() => setRevision((v) => v + 1)}
+          >
+            <RefreshCw size={17} />
+            Обновить
+          </button>
+        </form>
+      )}
+      {section === "plans" && <PlanEditor onDirty={setPlanDirty} />}
       {error && (
         <div className="error" role="alert">
           {error}
@@ -329,7 +352,7 @@ export function SystemAdmin() {
           </form>
         </section>
       )}
-      {loading ? (
+      {section === "plans" ? null : loading ? (
         <div className="cell empty" role="status">
           Загружаем данные системы…
         </div>
@@ -390,7 +413,9 @@ export function SystemAdmin() {
                                     ]
                                   }
                                 </strong>{" "}
-                                · {row.subscription.plan.toUpperCase()}
+                                ·{" "}
+                                {row.subscription.plan_name ||
+                                  row.subscription.plan.toUpperCase()}
                                 <br />
                               </>
                             )}

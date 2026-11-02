@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { CalendarDays, ShieldCheck, X } from "lucide-react";
+import { FEATURES, LIMITS, type FeatureKey } from "../../shared/plan-policy.js";
+import { type Plan } from "./PlanEditor";
 import { api } from "./api";
 import { businessDetails } from "./businessDetails";
 import {
@@ -18,6 +20,12 @@ export type Subscription = {
   updated_at: string | null;
   billing: SubscriptionQuote | null;
   quotes: SubscriptionQuote[];
+  plan_name: string;
+  plan_description: string;
+  monthly_price_cents: number | null;
+  features: Record<FeatureKey, boolean>;
+  feature_overrides: Partial<Record<FeatureKey, boolean>>;
+  limits: Record<string, number>;
 };
 export const planNames = {
   basic: "Basic",
@@ -56,14 +64,14 @@ export function SubscriptionView({
     [error, setError] = useState("");
   if (!subscription) return <p role="status">Загружаем подписку…</p>;
   const quote = subscription.quotes.find((q) => q.period === period);
-  const inquiry = `Здравствуйте! Хочу ${subscription.status === "trial" ? "подключить" : "продлить"} подписку DEO TAP. Тариф: ${planNames[subscription.plan]}. Период: ${period === "yearly" ? "год со скидкой 20%" : "месяц"}.${quote ? ` Итог: ${money(quote.total_cents)}.` : " Прошу согласовать стоимость."} ID аккаунта: ${subscription.user_id}`;
+  const inquiry = `Здравствуйте! Хочу ${subscription.status === "trial" ? "подключить" : "продлить"} подписку DEO TAP. Тариф: ${subscription.plan_name || planNames[subscription.plan]}. Период: ${period === "yearly" ? "год со скидкой 20%" : "месяц"}.${quote ? ` Итог: ${money(quote.total_cents)}.` : " Прошу согласовать стоимость."} ID аккаунта: ${subscription.user_id}`;
   return (
     <section className="subscription-view">
       <div className="cell subscription-summary">
         <ShieldCheck size={28} />
         <div>
           <span className="eyebrow">ВАША ПОДПИСКА</span>
-          <h2>{planNames[subscription.plan]}</h2>
+          <h2>{subscription.plan_name || planNames[subscription.plan]}</h2>
           <span
             className={`badge ${subscription.can_manage ? "active" : "draft"}`}
           >
@@ -74,6 +82,27 @@ export function SubscriptionView({
             <strong>{subscriptionDate(subscription.expires_at)}</strong>
           </p>
         </div>
+      </div>
+      <div className="cell">
+        <h2>Возможности вашего тарифа</h2>
+        <p>{subscription.plan_description}</p>
+        {(Object.entries(FEATURES) as [FeatureKey, string][]).map(
+          ([key, label]) => (
+            <p key={key}>
+              {subscription.features?.[key] ? "✓" : "—"} {label}
+              {!subscription.features?.[key] ? " · отключено" : ""}
+            </p>
+          ),
+        )}
+        <h3>Лимиты</h3>
+        {Object.entries(LIMITS).map(([key, label]) => (
+          <p key={key}>
+            {label}:{" "}
+            {subscription.status === "exempt"
+              ? "Постоянный доступ"
+              : subscription.limits?.[key]}
+          </p>
+        ))}
       </div>
       {subscription.status !== "exempt" && (
         <>
@@ -119,8 +148,8 @@ export function SubscriptionView({
                   </p>
                 )}
                 <small>
-                  Расчёт по последней согласованной месячной цене. Итог и оплату
-                  подтвердит DEO TAP.
+                  Расчёт по текущей цене тарифа или последней согласованной
+                  цене. Итог и оплату подтвердит DEO TAP.
                 </small>
               </div>
             ) : (
@@ -145,8 +174,9 @@ export function SubscriptionView({
           <div className="cell">
             <h2>Тарифы системы</h2>
             <p>
-              Basic · Smart · Business. Стоимость и условия согласуются с DEO
-              TAP. Окончательные лимиты тарифов пока не установлены.
+              Названия, цены, функции и лимиты тарифов задаёт DEO TAP. Текущие
+              возможности вашего аккаунта указаны выше. Индивидуальные условия
+              согласуются отдельно.
             </p>
           </div>
         </>
@@ -193,6 +223,10 @@ export function SubscriptionEditor({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [catalog, setCatalog] = useState<Plan[]>([]);
+  const [overrides, setOverrides] = useState<
+    Partial<Record<FeatureKey, boolean>>
+  >({});
   const [sub, setSub] = useState<Subscription | null>(null),
     [events, setEvents] = useState<Event[]>([]);
   const [plan, setPlan] = useState<Subscription["plan"]>("basic"),
@@ -207,6 +241,7 @@ export function SubscriptionEditor({
   const path = `admin/subscriptions/${encodeURIComponent(userId)}`;
   function apply(next: Subscription) {
     setSub(next);
+    setOverrides(next.feature_overrides || {});
     setPlan(next.plan);
     setStatus(next.stored_status);
     if (next.expires_at) {
@@ -217,11 +252,18 @@ export function SubscriptionEditor({
           .slice(0, 16),
       );
     }
-    if (next.billing)
-      setMonthly((next.billing.monthly_price_cents / 100).toFixed(2));
+    const cents = next.monthly_price_cents ?? next.billing?.monthly_price_cents;
+    setMonthly(cents == null ? "" : (cents / 100).toFixed(2));
   }
   useEffect(() => {
     let current = true;
+    api<{ plans: Plan[] }>("admin/plans")
+      .then((r) => {
+        if (current) setCatalog(r.plans);
+      })
+      .catch((e) => {
+        if (current) setError(e.message);
+      });
     api<{ subscription: Subscription; events: Event[] }>(path)
       .then((data) => {
         if (current) {
@@ -243,8 +285,8 @@ export function SubscriptionEditor({
     setNotice("");
     try {
       await api(path, "PATCH", {
-        ...data,
         plan,
+        ...data,
         note,
         if_updated_at: sub.updated_at,
       });
@@ -329,17 +371,78 @@ export function SubscriptionEditor({
                 Тариф
                 <select
                   value={plan}
-                  onChange={(e) =>
-                    setPlan(e.target.value as Subscription["plan"])
-                  }
+                  onChange={(e) => {
+                    setPlan(e.target.value as Subscription["plan"]);
+                    const selected = catalog.find(
+                      (p) => p.id === e.target.value,
+                    );
+                    setMonthly(
+                      selected?.monthly_price_cents == null
+                        ? ""
+                        : (selected.monthly_price_cents / 100).toFixed(2),
+                    );
+                  }}
                 >
                   {Object.entries(planNames).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
+                    <option
+                      key={key}
+                      value={key}
+                      disabled={
+                        catalog.some((p) => p.id === key && !p.enabled) &&
+                        sub.plan !== key
+                      }
+                    >
+                      {catalog.find((p) => p.id === key)?.name || label}
                     </option>
                   ))}
                 </select>
               </label>
+              <h3>Индивидуальные разрешения</h3>
+              <p className="helper">
+                «По тарифу» использует общие настройки. Отдельный запрет или
+                разрешение действует только на этот аккаунт.
+              </p>
+              {(Object.entries(FEATURES) as [FeatureKey, string][]).map(
+                ([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <select
+                      value={
+                        overrides[key] === undefined
+                          ? "inherit"
+                          : overrides[key]
+                            ? "allow"
+                            : "deny"
+                      }
+                      onChange={(e) =>
+                        setOverrides((current) => {
+                          const next = { ...current };
+                          if (e.target.value === "inherit") delete next[key];
+                          else next[key] = e.target.value === "allow";
+                          return next;
+                        })
+                      }
+                    >
+                      <option value="inherit">По тарифу</option>
+                      <option value="deny">Запретить</option>
+                      <option value="allow">Разрешить</option>
+                    </select>
+                  </label>
+                ),
+              )}
+              <button
+                className="button secondary"
+                type="button"
+                onClick={() =>
+                  save({
+                    action: "permissions",
+                    plan: sub.plan,
+                    feature_overrides: overrides,
+                  })
+                }
+              >
+                Сохранить разрешения аккаунта
+              </button>
               <label>
                 Комментарий к изменению
                 <textarea
