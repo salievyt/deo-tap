@@ -19,6 +19,12 @@ import {
   type EmailChallenge,
 } from "./authProviders";
 import "./auth.css";
+import {
+  clearLoginAttempt,
+  hadLoginAttempt,
+  markLoginAttempt,
+  SESSION_LOST_MESSAGE,
+} from "./loginMarker";
 
 type Mode = "login" | "register" | "forgot" | "resend" | "verify" | "reset";
 type AuthProps = {
@@ -142,6 +148,13 @@ export function Auth({
     if (params.has("auth_error")) history.replaceState(null, "", "/app");
   }, []);
   useEffect(() => {
+    // Landing back on the login screen after starting an external sign-in means
+    // the browser dropped the session cookie between the two page loads.
+    if (params.has("auth_error") || !hadLoginAttempt()) return;
+    clearLoginAttempt();
+    setError((current) => current || SESSION_LOST_MESSAGE);
+  }, []);
+  useEffect(() => {
     if (!resendAt) return;
     setNow(Date.now());
     const timer = window.setInterval(() => {
@@ -166,6 +179,7 @@ export function Auth({
     history.replaceState(null, "", "/app");
   }
   function chooseEmail() {
+    clearLoginAttempt();
     setEmailSelected(true);
     setError("");
     setMessage("");
@@ -182,7 +196,19 @@ export function Auth({
   async function finishLogin(session: Session) {
     if (!session.authenticated)
       throw new Error("Вход не подтверждён. Попробуйте ещё раз.");
-    if (onLogin) await onLogin(session);
+    // Re-read the session from the server: this call only succeeds if the
+    // browser actually stored the HttpOnly cookie that reloads rely on.
+    let confirmed: Session;
+    try {
+      confirmed = await api<Session>("auth/session");
+    } catch {
+      throw new Error(
+        "Не удалось проверить вход. Проверьте подключение и повторите.",
+      );
+    }
+    if (!confirmed.authenticated) throw new Error(SESSION_LOST_MESSAGE);
+    clearLoginAttempt();
+    if (onLogin) await onLogin(confirmed);
     else location.assign("/app");
   }
   async function submitPassword(e: React.FormEvent<HTMLFormElement>) {
@@ -380,6 +406,7 @@ export function Auth({
                       className="auth-method"
                       href={provider.start_url}
                       target="_top"
+                      onClick={() => markLoginAttempt()}
                     >
                       {content}
                     </a>

@@ -26,6 +26,12 @@ import "./styles.css";
 import { Auth } from "./Auth";
 import { HostedAuth } from "./HostedAuth";
 import { logoutAction } from "./authProviders";
+import {
+  clearLoginAttempt,
+  forgetSession,
+  rememberSession,
+  sessionLostHint,
+} from "./loginMarker";
 import { Pages } from "./Pages";
 import { Menus } from "./Menus";
 import { Landing } from "./Landing";
@@ -98,6 +104,7 @@ function App() {
   }
   async function acceptLogin(nextSession: Session) {
     setError("");
+    rememberSession();
     await load();
     setSession(nextSession);
   }
@@ -105,7 +112,17 @@ function App() {
     api<Session>("auth/session")
       .then(async (s) => {
         setSession(s);
-        if (s.authenticated) await load();
+        if (s.authenticated) {
+          // The cookie round-trip worked, so no persistence warning is needed.
+          if (s.auth_mode === "app") rememberSession();
+          clearLoginAttempt();
+          await load();
+        } else {
+          // A session that worked before is gone: say whether this browser
+          // keeps cookies at all, so the cause is visible instead of silent.
+          const hint = sessionLostHint();
+          if (hint) setError(hint);
+        }
       })
       .catch((e) => setError(e.message))
       .finally(() => setBoot(false));
@@ -192,7 +209,7 @@ function App() {
             ["overview", "Обзор", LayoutDashboard],
             ["tags", "NFC и QR", ScanLine],
             ["pages", "Страницы", FileText],
-            ["menus", "Меню", UtensilsCrossed],
+            ["menus", "Меню и магазины", UtensilsCrossed],
             ["organizations", "Организации", Building2],
           ].map(([id, title, Icon]) => {
             const I = Icon as typeof Waves;
@@ -245,7 +262,12 @@ function App() {
             Конфиденциальность
           </a>
           {logout?.kind === "redirect" ? (
-            <a className="nav-item" href={logout.url} target="_top">
+            <a
+              className="nav-item"
+              href={logout.url}
+              target="_top"
+              onClick={() => forgetSession()}
+            >
               <LogOut size={19} />
               Выйти
             </a>
@@ -262,6 +284,7 @@ function App() {
                     "POST",
                   );
                   setSession(null);
+                  forgetSession();
                   setOrgs([]);
                   setTags([]);
                   setDigitalPages([]);
@@ -308,7 +331,7 @@ function App() {
                 : page === "pages"
                   ? "Страницы"
                   : page === "menus"
-                    ? "Меню"
+                    ? "Меню и магазины"
                     : "Организации"}
           </span>
           <span className="connection">

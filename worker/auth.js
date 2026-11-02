@@ -8,6 +8,9 @@ const EMAIL_BROWSER = '__Host-deo_challenge';
 const OAUTH_BROWSER = '__Host-deo_oauth';
 const TEN_MINUTES = 600;
 const SESSION_AGE = 14 * 86400;
+// An active cabinet slides its own expiry forward, so returning after a few
+// weeks must not end the login as long as the device cookie survived.
+const SESSION_RENEW_BEFORE = 7 * 86400;
 const encoder = new TextEncoder();
 const timestamp = () => Math.floor(Date.now() / 1000);
 const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
@@ -74,7 +77,11 @@ function unbase64(value) {
 }
 const random = () => base64(crypto.getRandomValues(new Uint8Array(32)));
 function setCookie(name, value, age) {
-  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
+  // Max-Age and Expires are both sent: some embedded browsers and older
+  // WebViews ignore Max-Age and would otherwise keep the cookie only for the
+  // current session, losing the login when the browser is reopened.
+  const expires = new Date(age > 0 ? Date.now() + age * 1000 : 0).toUTCString();
+  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}; Expires=${expires}`;
 }
 function config(env) {
   if (typeof env.AUTH_SECRET !== 'string' || !/^[A-Za-z0-9_-]{43,256}$/.test(env.AUTH_SECRET)) return null;
@@ -180,6 +187,22 @@ export async function appIdentity(request, env) {
 }
 export function appSessionData(user) {
   return {authenticated: true, username: user.username || user.email, is_staff: false, auth_mode: 'app', provider: user.provider, logout_url: '/api/v1/auth/logout'};
+}
+/**
+ * Sliding expiry for an existing application session. Called when the cabinet
+ * boots: a valid session in its last week is extended and the browser cookie is
+ * re-issued, so a returning visitor is not logged out while the cookie lives.
+ * The token itself is not rotated here; revoking the row still ends the login.
+ */
+export async function renewAppSession(request, env, user) {
+  const current = config(env), token = cookie(request, SESSION);
+  if (!current || user?.auth_mode !== 'app' || !opaque(token) || new URL(request.url).origin !== current.origin) return null;
+  const hash = await mac(current.secret, `session:${token}`), time = timestamp();
+  const row = await env.DB.prepare('SELECT expires_at FROM app_sessions WHERE token_hash=? AND user_id=?').bind(hash, user.id).first();
+  if (!row || row.expires_at - time >= SESSION_RENEW_BEFORE) return null;
+  const expires = time + SESSION_AGE;
+  await env.DB.prepare('UPDATE app_sessions SET expires_at=? WHERE token_hash=?').bind(expires, hash).run();
+  return setCookie(SESSION, token, SESSION_AGE);
 }
 async function resolveIdentity(db, provider, issuer, subject, address, displayName) {
   let existing = await db.prepare('SELECT user_id FROM auth_identities WHERE provider=? AND issuer=? AND subject=?').bind(provider, issuer, subject).first();

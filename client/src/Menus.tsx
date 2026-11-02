@@ -46,14 +46,21 @@ export function Menus({
     [dirty, setDirty] = useState(false),
     [preview, setPreview] = useState(false),
     [language, setLanguage] = useState<"ru" | "kg" | "en">("ru");
-  const [stock, setStock] = useState<{categories: MenuCategory[]; version: string} | null>(null);
-  const [stats, setStats] = useState<{total: number; days: {day: string; views: number}[]} | null>(null);
+  const [stock, setStock] = useState<{
+    categories: MenuCategory[];
+    version: string;
+  } | null>(null);
+  const [stats, setStats] = useState<{
+    total: number;
+    days: { day: string; views: number }[];
+  } | null>(null);
   const [quick, setQuick] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const revision = useRef(0);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
+  const store = draft?.kind === "store";
   const manager = ["owner", "admin"].includes(role);
   const titleKey =
     language === "ru" ? "title" : language === "kg" ? "title_kg" : "title_en";
@@ -137,15 +144,29 @@ export function Menus({
     )
       return;
     setDraft(null);
-    setStock(null); setStats(null); setQuick(false);
+    setStock(null);
+    setStats(null);
+    setQuick(false);
     setDirty(false);
     setError("");
     setNotice("");
   }
   useEffect(() => {
     if (!dirty || !draft || error || busy) return;
-    if (!draft.title?.trim() || draft.categories?.some(c => !c.title.trim() || c.items.some(i => !i.title.trim() || !/^\d{1,10}(?:\.\d{1,2})?$/.test(i.price)))) return;
-    const timer = window.setTimeout(() => { void save(true); }, 1400);
+    if (
+      !draft.title?.trim() ||
+      draft.categories?.some(
+        (c) =>
+          !c.title.trim() ||
+          c.items.some(
+            (i) => !i.title.trim() || !/^\d{1,10}(?:\.\d{1,2})?$/.test(i.price),
+          ),
+      )
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      void save(true);
+    }, 1400);
     return () => window.clearTimeout(timer);
   }, [draft, dirty, busy, error, saving]);
   async function save(automatic = false) {
@@ -165,9 +186,11 @@ export function Menus({
       ) {
         setLanguage("ru");
         throw new Error(
-          "Заполните названия меню, категорий и блюд на русском. Переводы можно добавить позже.",
+          "Заполните название проекта, категорий и позиций на русском. Переводы можно добавить позже.",
         );
       }
+      if (store && !/^[0-9]{8,15}$/.test(draft.order_phone ?? ""))
+        throw new Error("Укажите WhatsApp: 8–15 цифр с кодом страны.");
       const { id, slug, published, published_at, updated_at, ...content } =
         draft;
       const result = await api<DigitalMenu>(
@@ -180,10 +203,17 @@ export function Menus({
         setDraft(result);
         setDirty(false);
       } else {
-        setDraft(current => ({...current, id: result.id, slug: result.slug, updated_at: result.updated_at}));
+        setDraft((current) => ({
+          ...current,
+          id: result.id,
+          slug: result.slug,
+          updated_at: result.updated_at,
+        }));
       }
       setNotice(
-        automatic ? "Черновик сохранён автоматически. Изменения увидят гости после публикации." : "Черновик сохранён. Опубликуйте, чтобы гости увидели изменения.",
+        automatic
+          ? "Черновик сохранён автоматически. Изменения увидят гости после публикации."
+          : "Черновик сохранён. Опубликуйте, чтобы гости увидели изменения.",
       );
       await refresh();
     } catch (e) {
@@ -195,30 +225,53 @@ export function Menus({
     }
   }
   async function openTools(menu: DigitalMenu, availability = false) {
-    setError(""); setStats(null); setStock(null); setQuick(availability);
+    setError("");
+    setStats(null);
+    setStock(null);
+    setQuick(availability);
     try {
       if (availability) setStock(await api(`menus/${menu.id}/availability`));
       else setStats(await api(`menus/${menu.id}/stats`));
-      setDraft(structuredClone(menu)); setDirty(false); setPreview(false); setNotice("");
-    } catch (e) { setError((e as Error).message); }
+      setDraft(structuredClone(menu));
+      setDirty(false);
+      setPreview(false);
+      setNotice("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
   async function toggleStock(ci: number, ii: number, available: boolean) {
     if (!draft?.id || !stock) return;
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     try {
-      setStock(await api(`menus/${draft.id}/availability`, "PATCH", {category: ci, item: ii, available, version: stock.version}));
+      setStock(
+        await api(`menus/${draft.id}/availability`, "PATCH", {
+          category: ci,
+          item: ii,
+          available,
+          version: stock.version,
+        }),
+      );
       setNotice("Наличие обновлено. Изменение уже видно гостям.");
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function photo(file: File, ci: number, ii: number) {
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     try {
-      const {uploadMenuPhoto} = await import("./menuPhoto");
+      const { uploadMenuPhoto } = await import("./menuPhoto");
       const url = await uploadMenuPhoto(file, org);
-      item(ci, ii, {image_url: url});
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      item(ci, ii, { image_url: url });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function publish(remove = false) {
     if (!draft?.id) return;
@@ -254,7 +307,10 @@ export function Menus({
     return (
       <section>
         <div className="pages-heading">
-          <p>Блюда, цены и наличие. Меню открывается у гостя без приложения.</p>
+          <p>
+            Создайте электронное меню или интернет-магазин с заказами в
+            WhatsApp.
+          </p>
           <button
             className="button dark"
             disabled={!manager}
@@ -276,7 +332,7 @@ export function Menus({
             }}
           >
             <Plus size={18} />
-            Создать меню
+            Создать меню или магазин
           </button>
         </div>
         {error && (
@@ -303,14 +359,19 @@ export function Menus({
                 </span>
               </div>
               <h2>{m.title}</h2>
+              <span className="badge">
+                {m.kind === "store" ? "Интернет-магазин" : "Электронное меню"}
+              </span>
               <p>
                 {m.categories.length} категорий ·{" "}
-                {m.categories.reduce((n, c) => n + c.items.length, 0)} блюд
+                {m.categories.reduce((n, c) => n + c.items.length, 0)} позиций
               </p>
               <button
                 className="text-link"
                 onClick={() => {
-                  setStock(null); setStats(null); setQuick(false);
+                  setStock(null);
+                  setStats(null);
+                  setQuick(false);
                   setDraft(structuredClone(m));
                   setLanguage("ru");
                   setPreview(false);
@@ -321,8 +382,17 @@ export function Menus({
               >
                 Редактировать <ArrowUpRight size={17} />
               </button>
-              <button className="text-link" onClick={() => openTools(m)}>Статистика за 30 дней</button>
-              {m.published && <button className="text-link" onClick={() => openTools(m, true)}>Быстро изменить наличие</button>}
+              <button className="text-link" onClick={() => openTools(m)}>
+                Статистика за 30 дней
+              </button>
+              {m.published && (
+                <button
+                  className="text-link"
+                  onClick={() => openTools(m, true)}
+                >
+                  Быстро изменить наличие
+                </button>
+              )}
               {m.published && (
                 <>
                   <a
@@ -331,7 +401,7 @@ export function Menus({
                     rel="noreferrer"
                     href={`/m/${m.slug}`}
                   >
-                    Открыть меню <ArrowUpRight size={17} />
+                    Открыть <ArrowUpRight size={17} />
                   </a>
                   {hostedQr && (
                     <a
@@ -360,28 +430,100 @@ export function Menus({
         )}
       </section>
     );
-  if (quick || stats) return <section className="cell menu-tools">
-    <button className="text-link" disabled={busy || saving} onClick={leave}><ArrowLeft size={17}/> Все меню</button>
-    <h2>{draft.title} · {quick ? "Наличие блюд" : "Статистика"}</h2>
-    {error && <p className="error" role="alert">{error}</p>}
-    {notice && <p className="success" role="status">{notice}</p>}
-    {quick && <p className="helper">Меняйте наличие в опубликованном меню. Остальной черновик не публикуется. При следующей публикации проверьте наличие в редакторе.</p>}
-    {stock?.categories.map((c, ci) => <section key={ci}><h3>{c.title}</h3>{c.items.map((dish, ii) => <label className="stock-row" key={ii}><span>{dish.title}<small>{dish.price} сом</small></span><span><input type="checkbox" disabled={busy} checked={dish.available} onChange={e => toggleStock(ci, ii, e.target.checked)}/> {dish.available ? "В наличии" : "Нет в наличии"}</span></label>)}</section>)}
-    {stats && <><p className="stats-number">{stats.total}</p><p>Открытий меню за последние 30 дней</p><p className="helper">Считаются загрузки страницы, включая повторные открытия и роботов. Это не число уникальных гостей. Дни указаны по UTC.</p>{stats.days.length ? <table className="stats-table"><thead><tr><th>Дата</th><th>Открытия</th></tr></thead><tbody>{stats.days.map(d => <tr key={d.day}><td>{d.day}</td><td>{d.views}</td></tr>)}</tbody></table> : <p>Пока нет просмотров. Поделитесь ссылкой или QR меню.</p>}</>}
-  </section>;
+  if (quick || stats)
+    return (
+      <section className="cell menu-tools">
+        <button className="text-link" disabled={busy || saving} onClick={leave}>
+          <ArrowLeft size={17} /> Все меню и магазины
+        </button>
+        <h2>
+          {draft.title} · {quick ? "Наличие блюд" : "Статистика"}
+        </h2>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="success" role="status">
+            {notice}
+          </p>
+        )}
+        {quick && (
+          <p className="helper">
+            Меняйте наличие в опубликованном меню. Остальной черновик не
+            публикуется. При следующей публикации проверьте наличие в редакторе.
+          </p>
+        )}
+        {stock?.categories.map((c, ci) => (
+          <section key={ci}>
+            <h3>{c.title}</h3>
+            {c.items.map((dish, ii) => (
+              <label className="stock-row" key={ii}>
+                <span>
+                  {dish.title}
+                  <small>{dish.price} сом</small>
+                </span>
+                <span>
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={dish.available}
+                    onChange={(e) => toggleStock(ci, ii, e.target.checked)}
+                  />{" "}
+                  {dish.available ? "В наличии" : "Нет в наличии"}
+                </span>
+              </label>
+            ))}
+          </section>
+        ))}
+        {stats && (
+          <>
+            <p className="stats-number">{stats.total}</p>
+            <p>Открытий меню за последние 30 дней</p>
+            <p className="helper">
+              Считаются загрузки страницы, включая повторные открытия и роботов.
+              Это не число уникальных гостей. Дни указаны по UTC.
+            </p>
+            {stats.days.length ? (
+              <table className="stats-table">
+                <thead>
+                  <tr>
+                    <th>Дата</th>
+                    <th>Открытия</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stats.days.map((d) => (
+                    <tr key={d.day}>
+                      <td>{d.day}</td>
+                      <td>{d.views}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p>Пока нет просмотров. Поделитесь ссылкой или QR меню.</p>
+            )}
+          </>
+        )}
+      </section>
+    );
   return (
     <section className="menu-editor">
       <div className="editor-toolbar">
         <button className="text-link" disabled={busy || saving} onClick={leave}>
           <ArrowLeft size={17} />
-          Все меню
+          Все меню и магазины
         </button>
         <span className="badge">
-          {saving ? "Сохраняем черновик…" : dirty
-            ? "Есть несохранённые изменения"
-            : draft.published
-              ? "Опубликовано · редактируется черновик"
-              : "Черновик"}
+          {saving
+            ? "Сохраняем черновик…"
+            : dirty
+              ? "Есть несохранённые изменения"
+              : draft.published
+                ? "Опубликовано · редактируется черновик"
+                : "Черновик"}
         </span>
         <button
           className="text-link preview-toggle"
@@ -412,9 +554,38 @@ export function Menus({
         >
           <fieldset disabled={busy} className="editor-fields">
             <div className="cell-title">
-              <h2>Настройки меню</h2>
+              <h2>{store ? "Настройки магазина" : "Настройки меню"}</h2>
               <UtensilsCrossed size={21} />
             </div>
+            <label>
+              Тип проекта
+              <select
+                value={draft.kind ?? "menu"}
+                onChange={(e) =>
+                  update({ kind: e.target.value as "menu" | "store" })
+                }
+              >
+                <option value="menu">Электронное меню</option>
+                <option value="store">Интернет-магазин</option>
+              </select>
+            </label>
+            {store && (
+              <label>
+                WhatsApp для заказов · международный номер
+                <input
+                  type="tel"
+                  required
+                  pattern="[0-9]{8,15}"
+                  placeholder="996700123456"
+                  value={draft.order_phone ?? ""}
+                  onChange={(e) => update({ order_phone: e.target.value })}
+                />
+                <small>
+                  Только цифры с кодом страны. Покупатель отправляет состав
+                  корзины продавцу.
+                </small>
+              </label>
+            )}
             <div
               className="language-tabs"
               role="group"
@@ -436,7 +607,8 @@ export function Menus({
               текст.
             </p>
             <label>
-              Название меню · {language.toUpperCase()}
+              {store ? "Название магазина" : "Название меню"} ·{" "}
+              {language.toUpperCase()}
               <input
                 required={language === "ru"}
                 maxLength={160}
@@ -455,7 +627,7 @@ export function Menus({
               />
             </label>
             <div className="block-heading">
-              <h2>Категории и блюда</h2>
+              <h2>{store ? "Категории и товары" : "Категории и блюда"}</h2>
               <small>{draft.categories?.length ?? 0} / 30</small>
             </div>
             {draft.categories?.map((c, ci) => (
@@ -512,7 +684,9 @@ export function Menus({
                 </label>
                 {c.items.map((dish, ii) => (
                   <fieldset className="dish-editor" key={ii}>
-                    <legend>Блюдо {ii + 1}</legend>
+                    <legend>
+                      {store ? "Товар" : "Блюдо"} {ii + 1}
+                    </legend>
                     <div className="block-controls">
                       <span>{dish.title || "Новое блюдо"}</span>
                       <button
@@ -533,7 +707,31 @@ export function Menus({
                       >
                         <ArrowDown size={16} />
                       </button>
-                      <button type="button" className="text-link" disabled={c.items.length >= 100 || draft.categories!.reduce((n, c) => n + c.items.length, 0) >= 300} onClick={() => category(ci, {items: [...c.items.slice(0, ii + 1), {...structuredClone(dish), title: dish.title + " (копия)"}, ...c.items.slice(ii + 1)]})}>Копировать</button>
+                      <button
+                        type="button"
+                        className="text-link"
+                        disabled={
+                          c.items.length >= 100 ||
+                          draft.categories!.reduce(
+                            (n, c) => n + c.items.length,
+                            0,
+                          ) >= 300
+                        }
+                        onClick={() =>
+                          category(ci, {
+                            items: [
+                              ...c.items.slice(0, ii + 1),
+                              {
+                                ...structuredClone(dish),
+                                title: dish.title + " (копия)",
+                              },
+                              ...c.items.slice(ii + 1),
+                            ],
+                          })
+                        }
+                      >
+                        Копировать
+                      </button>
                       <button
                         type="button"
                         className="icon-button"
@@ -548,7 +746,8 @@ export function Menus({
                       </button>
                     </div>
                     <label>
-                      Название блюда · {language.toUpperCase()}
+                      {store ? "Название товара" : "Название блюда"} ·{" "}
+                      {language.toUpperCase()}
                       <input
                         required={language === "ru"}
                         maxLength={160}
@@ -559,7 +758,8 @@ export function Menus({
                       />
                     </label>
                     <label>
-                      Описание блюда · {language.toUpperCase()}
+                      {store ? "Описание товара" : "Описание блюда"} ·{" "}
+                      {language.toUpperCase()}
                       <textarea
                         rows={2}
                         maxLength={2000}
@@ -584,10 +784,24 @@ export function Menus({
                         }
                       />
                     </label>
-                    {hostedQr && <label>Загрузить фото с телефона
-                      <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={e => { const file = e.target.files?.[0]; if (file) void photo(file, ci, ii); e.target.value = ""; }}/>
-                      <small>Фото автоматически уменьшается. JPG, PNG, WebP; до 20 МБ.</small>
-                    </label>}
+                    {hostedQr && (
+                      <label>
+                        Загрузить фото с телефона
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void photo(file, ci, ii);
+                            e.target.value = "";
+                          }}
+                        />
+                        <small>
+                          Фото автоматически уменьшается. JPG, PNG, WebP; до 20
+                          МБ.
+                        </small>
+                      </label>
+                    )}
                     <label>
                       Фото · HTTPS-ссылка
                       <input
@@ -626,7 +840,7 @@ export function Menus({
                   }
                 >
                   <Plus size={16} />
-                  Добавить блюдо
+                  {store ? "Добавить товар" : "Добавить блюдо"}
                 </button>
               </fieldset>
             ))}
@@ -705,7 +919,9 @@ export function Menus({
             Предпросмотр · {language.toUpperCase()}
           </div>
           <div className="menu-preview">
-            <span className="eyebrow">МЕНЮ · DEO TAP</span>
+            <span className="eyebrow">
+              {store ? "МАГАЗИН" : "МЕНЮ"} · DEO TAP
+            </span>
             <h2>{draft[titleKey] || draft.title || "Название меню"}</h2>
             <p>{draft[descriptionKey] || draft.description}</p>
             {draft.categories?.map((c, i) => (

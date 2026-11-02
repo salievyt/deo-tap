@@ -20,7 +20,7 @@ export function TagTarget({
         <select value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="url">Внешняя HTTPS-ссылка</option>
           <option value="page">Цифровая страница DEO TAP</option>
-          <option value="menu">Электронное меню DEO TAP</option>
+          <option value="menu">Меню или магазин DEO TAP</option>
         </select>
       </label>
       {kind !== "page" && <input type="hidden" name="target_page" value="" />}
@@ -43,7 +43,7 @@ export function TagTarget({
           <input type="hidden" name="target_url" value="" />
           <label>
             {kind === "menu"
-              ? "Опубликованное меню"
+              ? "Опубликованное меню или магазин"
               : "Опубликованная страница"}
             <select
               key={kind}
@@ -67,7 +67,7 @@ export function TagTarget({
             <p className="helper">
               Сначала создайте и опубликуйте{" "}
               {kind === "menu"
-                ? "меню в разделе «Меню»."
+                ? "меню или магазин в разделе «Меню и магазины»."
                 : "страницу в разделе «Страницы»."}
             </p>
           )}

@@ -148,6 +148,8 @@ export type MenuCategory = {
   items: MenuItem[];
 };
 export type DigitalMenu = {
+  kind?: "menu" | "store";
+  order_phone?: string;
   id: number;
   organization: number;
   slug: string;

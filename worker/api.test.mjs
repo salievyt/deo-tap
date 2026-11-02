@@ -370,3 +370,30 @@ test('photo upload enforces auth, CSRF, organization, type and size and serves s
   assert.deepEqual(new Uint8Array(await image.arrayBuffer()),new Uint8Array([255,216,255,0]));
   assert.equal((await handleApi(new Request('https://deo.test/media/photos/unknown.jpg'),owner.env)).status,404);
 });
+
+test('stores validate checkout phone and publish frozen catalog with available-only cart controls', async () => {
+  const db = new LocalD1(), owner = new Client(db), visitor = new Client(db, null);
+  const org = await owner.createOrg();
+  const data = {...menuData(org), kind:'store', order_phone:'996700123456'};
+  for (const order_phone of ['', '+996700123456', '<script>', '123']) {
+    assert.equal((await owner.request('/api/v1/menus', 'POST', {...data, order_phone})).status, 400);
+  }
+  const response = await owner.request('/api/v1/menus', 'POST', data);
+  assert.equal(response.status, 201);
+  const store = await response.json();
+  assert.equal(store.kind, 'store');
+  await owner.request(`/api/v1/menus/${store.id}/publish`, 'POST');
+  const page = await visitor.request(`/m/${store.slug}`);
+  const body = await page.text();
+  assert.match(body, /МАГАЗИН/);
+  assert.match(body, /data-phone="996700123456"/);
+  assert.match(body, /data-cents="19929"/);
+  const {createHash} = await import('node:crypto');
+  for (const [,code] of body.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.ok(page.headers.get('Content-Security-Policy').includes(createHash('sha256').update(code).digest('base64')));
+  }
+  await owner.request(`/api/v1/menus/${store.id}`, 'PATCH', {order_phone:'996555123456'});
+  assert.match(await (await visitor.request(`/m/${store.slug}`)).text(), /data-phone="996700123456"/);
+  await owner.request(`/api/v1/menus/${store.id}/unpublish`, 'POST');
+  assert.equal((await visitor.request(`/m/${store.slug}`)).status, 404);
+});

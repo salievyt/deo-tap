@@ -140,7 +140,7 @@ test('email sends a real provider request, binds the code, starts isolated non-s
   const session = await verified.json();
   assert.deepEqual(session, {authenticated: true, username: 'member@example.net', is_staff: false, auth_mode: 'app', provider: 'email', logout_url: '/api/v1/auth/logout'});
   const sessionCookie = verified.headers.getSetCookie().find(value => value.startsWith('__Host-deo_session='));
-  assert.match(sessionCookie, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=1209600$/); assert.doesNotMatch(sessionCookie, /Domain=/);
+  assert.match(sessionCookie, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=1209600; Expires=[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/); assert.doesNotMatch(sessionCookie, /Domain=/);
   const opaqueToken = client.cookies.get('__Host-deo_session'), storedSession = db.sqlite.prepare('SELECT * FROM app_sessions').get();
   assert.notEqual(storedSession.token_hash, opaqueToken); assert.match(storedSession.user_id, /^app_/);
   assert.equal((await client.session()).provider, 'email');
@@ -152,6 +152,30 @@ test('email sends a real provider request, binds the code, starts isolated non-s
   client.cookies.set('__Host-deo_session', opaqueToken);
   assert.equal((await client.session()).authenticated, false);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM app_sessions').get().n, 0);
+});
+
+test('an active cabinet extends its session before the cookie window closes', async t => {
+  const captured = fixture(t), db = new LocalD1(), client = new Client(envFor(db));
+  const challenge = await client.requestCode(), code = codeFrom(captured);
+  assert.equal((await client.verify(challenge, code)).status, 200);
+  const token = client.cookies.get('__Host-deo_session');
+  const soon = Math.floor(Date.now() / 1000) + 60 * 60;
+  db.sqlite.prepare('UPDATE app_sessions SET expires_at=?').run(soon);
+  const response = await client.request('/api/v1/auth/session');
+  assert.equal((await response.json()).authenticated, true);
+  const refreshed = response.headers.getSetCookie().find(value => value.startsWith('__Host-deo_session='));
+  assert.ok(refreshed, 'the session cookie must be re-issued on renewal');
+  assert.match(refreshed, new RegExp(`^__Host-deo_session=${token};`));
+  assert.match(refreshed, /Max-Age=1209600; Expires=/);
+  const extended = db.sqlite.prepare('SELECT expires_at FROM app_sessions').get().expires_at;
+  assert.ok(extended - soon > 13 * 86400);
+  // A freshly renewed session is not rewritten again on the next page load.
+  const next = await client.request('/api/v1/auth/session');
+  assert.equal(next.headers.getSetCookie().some(value => value.startsWith('__Host-deo_session=')), false);
+  assert.equal(db.sqlite.prepare('SELECT expires_at FROM app_sessions').get().expires_at, extended);
+  // Renewal never resurrects a revoked or expired session.
+  db.sqlite.prepare('DELETE FROM app_sessions').run();
+  assert.equal((await client.session()).authenticated, false);
 });
 
 test('email request/verification require CSRF and browser binding; wrong and expired codes do not create users', async t => {
