@@ -1,3 +1,4 @@
+import { isSystemAdmin } from './system-access.js';
 import qrcode from 'qrcode-generator';
 import { appIdentity, appSessionData, handleAppAuth, renewAppSession } from './auth.js';
 
@@ -504,6 +505,7 @@ export async function handleApi(request, env) {
       if (user) await ensureUser(db, user);
       const token = /^[A-Za-z0-9_-]{43}$/.test(cookie(request, 'csrftoken')) ? cookie(request, 'csrftoken') : randomCode(32);
       const session = user?.auth_mode === 'app' ? appSessionData(user) : {authenticated: !!user, username: user?.email || '', is_staff: !!user?.is_staff, auth_mode: 'chatgpt', provider: user ? 'chatgpt' : null, sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F', logout_url: '/signout-with-chatgpt?return_to=%2F'};
+      if (isSystemAdmin(user)) session.is_system_admin = true;
       const result = json(session, 200, {'Set-Cookie': `csrftoken=${token}; Path=/; Secure; SameSite=Strict; Max-Age=1209600; Expires=${cookieExpires(1209600)}`});
       // Keep an active cabinet signed in: renew before the 14-day window closes
       // and re-issue the cookie together with this response.
@@ -525,7 +527,8 @@ export async function handleApi(request, env) {
     }
     await ensureUser(db, user);
     let result;
-    if (route[0] === 'uploads' && route.length === 1 && request.method === 'POST') result = await uploadPhoto(request, env, user);
+    if (route[0] === 'admin') result = await systemAdminApi(request, db, user, route.slice(1));
+    else if (route[0] === 'uploads' && route.length === 1 && request.method === 'POST') result = await uploadPhoto(request, env, user);
     else if (route[0] === 'organizations') result = await organizationsApi(request, db, user, route.slice(1));
     else if (['pages', 'menus'].includes(route[0])) result = await contentApi(request, db, user, route[0], route.slice(1));
     else if (route[0] === 'tags') result = await tagsApi(request, db, user, route.slice(1), env);
@@ -582,3 +585,92 @@ const searchCode = `const search=document.getElementById('menu-search'),stock=do
 const menuSearchScript = '<script>' + searchCode + '</script>';
 
 const storeCartScript = "<script>const checkout=document.getElementById('store-checkout');\nif(checkout){const cart=new Map();const list=document.getElementById('store-cart');const total=document.getElementById('store-total');function draw(){list.replaceChildren();let cents=0;for(const [button,quantity] of cart){const row=document.createElement('p');row.textContent=button.dataset.title+' \u00d7 '+quantity+' ';const remove=document.createElement('button');remove.type='button';remove.textContent='\u2212';remove.setAttribute('aria-label','\u0423\u043c\u0435\u043d\u044c\u0448\u0438\u0442\u044c \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e: '+button.dataset.title);remove.onclick=()=>{if(quantity===1)cart.delete(button);else cart.set(button,quantity-1);draw()};row.append(remove);list.append(row);cents+=Number(button.dataset.cents)*quantity}total.textContent='\u0418\u0442\u043e\u0433\u043e: '+(cents/100).toFixed(2)+' \u0441\u043e\u043c';checkout.hidden=!cart.size;const lines=Array.from(cart,([b,q])=>b.dataset.title+' \u00d7 '+q+' \u2014 '+(Number(b.dataset.cents)*q/100).toFixed(2)+' \u0441\u043e\u043c');checkout.href='https://wa.me/'+checkout.dataset.phone+'?text='+encodeURIComponent('\u0417\u0430\u043a\u0430\u0437: '+document.title+'\\n'+lines.join('\\n')+'\\n'+total.textContent+'\\n'+location.href)}document.querySelectorAll('[data-add-product]').forEach(button=>button.addEventListener('click',()=>{cart.set(button,Math.min(99,(cart.get(button)||0)+1));draw()}));draw()}</script>";
+
+async function systemAdminApi(request, db, user, route) {
+  if (!isSystemAdmin(user)) fail(403, 'Главная админка доступна только владельцу системы.');
+  const method = request.method === 'HEAD' ? 'GET' : request.method;
+  const kind = route[0];
+  if (method === 'GET' && route.length === 1 && kind === 'overview') {
+    const counts = {};
+    for (const table of ['users','organizations','pages','menus','tags']) {
+      counts[table] = (await db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).first()).count;
+    }
+    counts.stores = (await db.prepare("SELECT COUNT(*) AS count FROM menus WHERE json_extract(draft_json,'$.kind')='store'").first()).count;
+    counts.published = (await db.prepare('SELECT (SELECT COUNT(*) FROM pages WHERE published_json IS NOT NULL) + (SELECT COUNT(*) FROM menus WHERE published_json IS NOT NULL) AS count').first()).count;
+    return json(counts);
+  }
+  const lists = {
+    users: {from:'users r', select:'r.id,r.email,r.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.user_id=r.id) AS organizations', search:'r.email'},
+    organizations: {from:'organizations r', select:'r.*,(SELECT COUNT(*) FROM memberships m WHERE m.organization_id=r.id) AS members,(SELECT COUNT(*) FROM pages p WHERE p.organization_id=r.id) AS pages,(SELECT COUNT(*) FROM menus m WHERE m.organization_id=r.id) AS menus', search:'r.name'},
+    pages: {from:'pages r JOIN organizations o ON o.id=r.organization_id', select:"r.id,r.organization_id,o.name AS organization,r.slug,json_extract(r.draft_json,'$.title') AS title,r.published_json IS NOT NULL AS published,r.updated_at,r.created_at", search:"json_extract(r.draft_json,'$.title') || ' ' || o.name"},
+    menus: {from:'menus r JOIN organizations o ON o.id=r.organization_id', select:"r.id,r.organization_id,o.name AS organization,r.slug,json_extract(r.draft_json,'$.title') AS title,COALESCE(json_extract(r.draft_json,'$.kind'),'menu') AS kind,r.published_json IS NOT NULL AS published,r.updated_at,r.created_at", search:"json_extract(r.draft_json,'$.title') || ' ' || o.name"},
+    tags: {from:'tags r JOIN organizations o ON o.id=r.organization_id', select:'r.id,r.name,r.public_code,r.status,r.organization_id,o.name AS organization,r.created_at', search:"r.name || ' ' || r.public_code || ' ' || o.name"},
+    audit: {from:'audit_logs r LEFT JOIN users u ON u.id=r.user_id JOIN organizations o ON o.id=r.organization_id',select:'r.id,r.action,r.entity_type,r.entity_id,r.created_at,u.email AS actor,o.name AS organization,r.changes_json', search:"COALESCE(u.email,'') || ' ' || r.action || ' ' || o.name"},
+  };
+  if (method === 'GET' && route.length === 1 && lists[kind]) {
+    const params = new URL(request.url).searchParams;
+    const offset = Number(params.get('offset') || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) fail(400, 'Некорректная страница.');
+    const q = text(params.get('q') || '', 'Поиск', 200);
+    const config = lists[kind], pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const filter = ` WHERE ${config.search} LIKE ? ESCAPE '\\'`;
+    const total = await db.prepare(`SELECT COUNT(*) AS count FROM ${config.from}${filter}`).bind(pattern).first();
+    const rows = await db.prepare(`SELECT ${config.select} FROM ${config.from}${filter} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?`).bind(pattern, offset).all();
+    return json({results:rows.results,total:total.count});
+  }
+  if (kind === 'organizations' && route.length === 2 && method === 'PATCH') {
+    const key = id(route[1]), data = await payload(request);
+    const row = await db.prepare('SELECT * FROM organizations WHERE id=?').bind(key).first();
+    if (!row) fail(404, 'Организация не найдена.');
+    const name = text(data.name,'Название организации',200,true);
+    await db.batch([
+      db.prepare('UPDATE organizations SET name=?,updated_at=? WHERE id=?').bind(name,now(),key),
+      audit(db,user,key,'organization',key,'system_organization_renamed',{before:row.name,after:name}),
+    ]);
+    return json({id:key,name});
+  }
+  if (kind === 'organizations' && route.length === 3 && route[2] === 'members' && method === 'GET') {
+    const key = id(route[1]);
+    const org = await db.prepare('SELECT id,name FROM organizations WHERE id=?').bind(key).first();
+    if (!org) fail(404,'Организация не найдена.');
+    const rows = await db.prepare('SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY u.email,u.id').bind(key).all();
+    return json({...org,members:rows.results});
+  }
+  if (kind === 'organizations' && route.length === 3 && route[2] === 'members' && method === 'POST') {
+    const key = id(route[1]), data = await payload(request);
+    if (typeof data.user_id !== 'string' || data.user_id === SERVICE_ID || !['admin','editor'].includes(data.role)) fail(400,'Выберите пользователя и роль администратора или редактора.');
+    const target = await db.prepare('SELECT id FROM users WHERE id=?').bind(data.user_id).first();
+    const org = await db.prepare('SELECT id FROM organizations WHERE id=?').bind(key).first();
+    if (!target || !org) fail(404,'Пользователь или организация не найдены.');
+    const existing = await db.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?').bind(key,target.id).first();
+    if (existing?.role === 'owner') fail(409,'Роль владельца организации изменить нельзя.');
+    await db.batch([
+      db.prepare('INSERT INTO memberships (organization_id,user_id,role) VALUES (?,?,?) ON CONFLICT(organization_id,user_id) DO UPDATE SET role=excluded.role').bind(key,target.id,data.role),
+      audit(db,user,key,'organization',key,'system_member_role_changed',{user_id:target.id,before:existing?.role || null,after:data.role}),
+    ]);
+    return json({user_id:target.id,role:data.role});
+  }
+  if (['pages','menus','tags'].includes(kind) && route.length === 3 && method === 'POST') {
+    const key = id(route[1]), action = route[2];
+    if (!(kind === 'tags' ? ['activate','suspend'] : ['publish','unpublish']).includes(action)) fail(404,'Действие не найдено.');
+    const row = await db.prepare(`SELECT * FROM ${kind} WHERE id=?`).bind(key).first();
+    if (!row) fail(404,'Объект не найден.');
+    const stamp = now();
+    let statement;
+    if (kind === 'tags') {
+      if (row.status === 'archived') fail(409,'Метка находится в архиве.');
+      statement = db.prepare('UPDATE tags SET status=?,updated_at=? WHERE id=?').bind(action === 'activate' ? 'active' : 'suspended',stamp,key);
+    } else {
+      let snapshot = null;
+      if (action === 'publish') {
+        const draft = kind === 'pages' ? pageContent(parseContent(row)) : menuContent(publicMenuData(parseContent(row)));
+        if (kind === 'menus' && !draft.categories.some(category => category.items.length)) fail(400,'Добавьте хотя бы одну позицию перед публикацией.');
+        snapshot = JSON.stringify(draft);
+      }
+      statement = db.prepare(`UPDATE ${kind} SET published_json=?,published_at=?,updated_at=? WHERE id=?`).bind(snapshot,snapshot ? stamp : null,stamp,key);
+    }
+    await db.batch([statement,audit(db,user,row.organization_id,kind,key,`system_${action}`,{before:kind === 'tags' ? row.status : row.published_json !== null})]);
+    return json({ok:true});
+  }
+  fail(404,'Маршрут админки не найден.');
+}

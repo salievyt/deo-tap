@@ -2,6 +2,7 @@ export type Session = {
   authenticated: boolean;
   username: string;
   is_staff: boolean;
+  is_system_admin?: boolean;
   auth_mode?: "chatgpt" | "app";
   provider?: "email" | "google" | "telegram" | "chatgpt" | null;
   logout_url?: string;

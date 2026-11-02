@@ -1,0 +1,138 @@
+.system-admin {
+  display: grid;
+  gap: 22px;
+}
+.system-admin-note {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 20px 24px;
+  border: 1px solid #f0833155;
+  border-radius: 18px;
+  background: #f0833110;
+}
+.system-admin-note p {
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+.system-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.system-metrics .cell {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.system-metrics strong {
+  font-size: 34px;
+  letter-spacing: -1px;
+}
+.system-tabs,
+.system-search,
+.system-row-actions,
+.system-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.system-search > label {
+  flex: 1;
+  min-width: 200px;
+}
+.system-search input {
+  width: 100%;
+}
+.system-list {
+  padding: 8px 20px 20px;
+  min-width: 0;
+}
+.system-list caption {
+  text-align: left;
+  font-weight: 650;
+  padding: 20px 8px;
+}
+.system-list td {
+  vertical-align: top;
+  max-width: 400px;
+  overflow-wrap: anywhere;
+}
+.system-list pre {
+  white-space: pre-wrap;
+  max-width: 320px;
+  font-size: 12px;
+}
+.system-id {
+  display: block;
+  font-size: 12px;
+  opacity: 0.65;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.system-pagination {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.system-pagination > span {
+  margin-right: auto;
+}
+.system-members {
+  padding: 24px;
+}
+.system-member {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding: 18px 0;
+  flex-wrap: wrap;
+}
+.system-member small {
+  display: block;
+  overflow-wrap: anywhere;
+  opacity: 0.65;
+  margin-top: 4px;
+}
+.system-member-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+.system-member-form label {
+  display: grid;
+  gap: 8px;
+}
+.system-member-form input,
+.system-member-form select {
+  width: 100%;
+}
+@media (max-width: 680px) {
+  .system-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .system-list {
+    padding: 8px;
+  }
+  .system-tabs .button {
+    flex: 1;
+  }
+  .system-members {
+    padding: 16px;
+  }
+}
+
+.system-admin .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

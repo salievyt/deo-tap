@@ -32,6 +32,7 @@ import {
   rememberSession,
   sessionLostHint,
 } from "./loginMarker";
+import { SystemAdmin } from "./SystemAdmin";
 import { Pages } from "./Pages";
 import { Menus } from "./Menus";
 import { Landing } from "./Landing";
@@ -68,7 +69,9 @@ function App() {
     [digitalMenus, setDigitalMenus] = useState<DigitalMenu[]>([]),
     [editorDirty, setEditorDirty] = useState(false),
     [org, setOrg] = useState(""),
-    [page, setPage] = useState("overview"),
+    [page, setPage] = useState(
+      location.pathname === "/app/admin" ? "admin" : "overview",
+    ),
     [mobile, setMobile] = useState(false),
     [search, setSearch] = useState(""),
     [status, setStatus] = useState(""),
@@ -211,6 +214,9 @@ function App() {
             ["pages", "Страницы", FileText],
             ["menus", "Меню и магазины", UtensilsCrossed],
             ["organizations", "Организации", Building2],
+            ...(session.is_system_admin
+              ? [["admin", "Главная админка", ShieldCheck]]
+              : []),
           ].map(([id, title, Icon]) => {
             const I = Icon as typeof Waves;
             return (
@@ -324,15 +330,17 @@ function App() {
           </button>
           <span>
             Рабочее пространство <ChevronRight size={14} />{" "}
-            {page === "overview"
-              ? "Обзор"
-              : page === "tags"
-                ? "NFC и QR"
-                : page === "pages"
-                  ? "Страницы"
-                  : page === "menus"
-                    ? "Меню и магазины"
-                    : "Организации"}
+            {page === "admin"
+              ? "Главная админка системы"
+              : page === "overview"
+                ? "Обзор"
+                : page === "tags"
+                  ? "NFC и QR"
+                  : page === "pages"
+                    ? "Страницы"
+                    : page === "menus"
+                      ? "Меню и магазины"
+                      : "Организации"}
           </span>
           <span className="connection">
             <i /> Подключено к DEO TAP
@@ -342,29 +350,33 @@ function App() {
           <div>
             <span className="eyebrow">ВАШ БИЗНЕС НА СВЯЗИ</span>
             <h1>
-              {page === "overview"
-                ? "Всё под контролем."
-                : page === "tags"
-                  ? "NFC и QR"
-                  : page === "pages"
-                    ? "Цифровые страницы"
-                    : page === "menus"
-                      ? "Электронное меню"
-                      : "Мои организации"}
+              {page === "admin"
+                ? "Главная админка системы"
+                : page === "overview"
+                  ? "Всё под контролем."
+                  : page === "tags"
+                    ? "NFC и QR"
+                    : page === "pages"
+                      ? "Цифровые страницы"
+                      : page === "menus"
+                        ? "Электронное меню"
+                        : "Мои организации"}
             </h1>
             <p>
-              {page === "overview"
-                ? "Метки, ссылки и ваше рабочее пространство."
-                : page === "tags"
-                  ? "Одна постоянная ссылка. Назначение выбираете вы."
-                  : page === "pages"
-                    ? "Страница вашего бизнеса — всё важное для гостей."
-                    : page === "menus"
-                      ? "Любимые блюда гостей — на расстоянии одного касания."
-                      : "Отдельное пространство для каждого бизнеса."}
+              {page === "admin"
+                ? "Пользователи, организации и публикации всей платформы."
+                : page === "overview"
+                  ? "Метки, ссылки и ваше рабочее пространство."
+                  : page === "tags"
+                    ? "Одна постоянная ссылка. Назначение выбираете вы."
+                    : page === "pages"
+                      ? "Страница вашего бизнеса — всё важное для гостей."
+                      : page === "menus"
+                        ? "Любимые блюда гостей — на расстоянии одного касания."
+                        : "Отдельное пространство для каждого бизнеса."}
             </p>
           </div>
-          {page !== "pages" && page !== "menus" && (
+          {page !== "admin" && page !== "pages" && page !== "menus" && (
             <button
               className="button dark"
               onClick={() => {
@@ -403,6 +415,14 @@ function App() {
             {notice}
           </div>
         )}
+        {page === "admin" &&
+          (session.is_system_admin ? (
+            <SystemAdmin />
+          ) : (
+            <div className="error" role="alert">
+              Главная админка доступна только владельцу системы.
+            </div>
+          ))}
         {page === "menus" &&
           (org ? (
             <Menus

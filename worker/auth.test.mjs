@@ -451,3 +451,25 @@ test('app sessions are expiry checked and cannot cross tenant boundaries or spoo
   const anonymous = new Client(env); await anonymous.session();
   assert.equal((await anonymous.request('/api/v1/auth/login', 'POST', {email: 'salievyt@gmail.com', provider: 'google', user_id: 'existing-site-owner'})).status, 409);
 });
+
+test('verified owner email and Google logins expose system admin, while profile spoofing and Telegram cannot', async t => {
+  const captured=fixture(t,{email:'salievyt@gmail.com'}),db=new LocalD1(),env=envFor(db);
+  const email=new Client(env),challenge=await email.requestCode('salievyt@gmail.com');
+  const login=await email.verify(challenge,codeFrom(captured));
+  assert.equal((await login.json()).is_system_admin,true);
+  assert.equal((await email.session()).is_system_admin,true);
+  assert.equal((await email.request('/api/v1/admin/overview')).status,200);
+  const google=new Client(env);await google.session();await callback(google,await start(google,captured));
+  assert.equal((await google.session()).is_system_admin,true);
+  assert.equal((await google.request('/api/v1/admin/users')).status,200);
+  const telegram=new Client(env);await telegram.session();await callback(telegram,await start(telegram,captured,'telegram'));
+  const telegramId=db.sqlite.prepare("SELECT user_id FROM auth_identities WHERE provider='telegram'").get().user_id;
+  db.sqlite.prepare('UPDATE users SET email=? WHERE id=?').run('salievyt@gmail.com',telegramId);
+  assert.equal((await telegram.session()).is_system_admin,undefined);
+  assert.equal((await telegram.request('/api/v1/admin/overview')).status,403);
+  const ordinary=new Client(env),other=await ordinary.requestCode('other@example.net');await ordinary.verify(other,codeFrom(captured));
+  const ordinaryId=db.sqlite.prepare("SELECT user_id FROM auth_identities WHERE email='other@example.net'").get().user_id;
+  db.sqlite.prepare('UPDATE users SET email=? WHERE id=?').run('salievyt@gmail.com',ordinaryId);
+  assert.equal((await ordinary.session()).is_system_admin,undefined);
+  assert.equal((await ordinary.request('/api/v1/admin/users')).status,403);
+});

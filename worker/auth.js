@@ -1,3 +1,4 @@
+import { isSystemAdmin } from './system-access.js';
 import * as oauth from 'oauth4webapi';
 import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from 'jose';
 
@@ -181,12 +182,12 @@ export function appProviderList(request, env) {
 export async function appIdentity(request, env) {
   const current = config(env), token = cookie(request, SESSION);
   if (!current || new URL(request.url).origin !== current.origin || !opaque(token)) return null;
-  const row = await env.DB.prepare('SELECT s.user_id,s.provider,u.email,a.display_name FROM app_sessions s JOIN users u ON u.id=s.user_id JOIN auth_identities a ON a.user_id=u.id AND a.provider=s.provider WHERE s.token_hash=? AND s.expires_at>?').bind(await mac(current.secret, `session:${token}`), timestamp()).first();
+  const row = await env.DB.prepare('SELECT s.user_id,s.provider,a.email,a.display_name FROM app_sessions s JOIN users u ON u.id=s.user_id JOIN auth_identities a ON a.user_id=u.id AND a.provider=s.provider WHERE s.token_hash=? AND s.expires_at>?').bind(await mac(current.secret, `session:${token}`), timestamp()).first();
   if (!row || !row.user_id.startsWith('app_')) return null;
   return {id: row.user_id, email: row.email, username: row.display_name || row.email || 'Пользователь Telegram', provider: row.provider, auth_mode: 'app', is_staff: false};
 }
 export function appSessionData(user) {
-  return {authenticated: true, username: user.username || user.email, is_staff: false, auth_mode: 'app', provider: user.provider, logout_url: '/api/v1/auth/logout'};
+  return {authenticated: true, ...(isSystemAdmin(user) ? {is_system_admin: true} : {}), username: user.username || user.email, is_staff: false, auth_mode: 'app', provider: user.provider, logout_url: '/api/v1/auth/logout'};
 }
 /**
  * Sliding expiry for an existing application session. Called when the cabinet
