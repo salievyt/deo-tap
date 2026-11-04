@@ -15,19 +15,33 @@ import {
 } from "lucide-react";
 import { api, type DigitalPage, type PageBlock } from "./api";
 const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
+function newPage(): Partial<DigitalPage> {
+  return {
+    title: "",
+    description: "",
+    logo_url: "",
+    accent: "orange",
+    blocks: [],
+  };
+}
+
 export function Pages({
   org,
+  startNew = false,
   role,
   onChange,
   onDirty,
 }: {
   org: number;
+  startNew?: boolean;
   role: string;
   onChange: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
 }) {
   const [pages, setPages] = useState<DigitalPage[]>([]),
-    [draft, setDraft] = useState<Partial<DigitalPage> | null>(null),
+    [draft, setDraft] = useState<Partial<DigitalPage> | null>(() =>
+      startNew ? newPage() : null,
+    ),
     [saved, setSaved] = useState<DigitalPage | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
@@ -46,7 +60,6 @@ export function Pages({
   useEffect(() => {
     let current = true;
     setLoading(true);
-    setDraft(null);
     setSaved(null);
     setDirty(false);
     setError("");
@@ -176,13 +189,7 @@ export function Pages({
             className="button dark"
             disabled={!manager}
             onClick={() => {
-              setDraft({
-                title: "",
-                description: "",
-                logo_url: "",
-                accent: "orange",
-                blocks: [],
-              });
+              setDraft(newPage());
               setSaved(null);
               setError("");
               setNotice("");

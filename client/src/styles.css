@@ -4679,3 +4679,34 @@ textarea::placeholder {
 
 /* Menu operations stay usable on narrow phones. */
 .stock-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--border,#ddd);flex-wrap:wrap}.stock-row small{display:block;opacity:.65;margin-top:4px}.stock-row input{width:20px;height:20px;vertical-align:middle;accent-color:#f08331}.stats-number{font-size:64px;letter-spacing:-.05em;margin:24px 0 0}.stats-table{width:100%;border-collapse:collapse}.stats-table th,.stats-table td{text-align:left;padding:12px;border-bottom:1px solid #ddd}.menu-tools{max-width:800px}.menu-tools>.text-link{margin-bottom:20px}
+
+.workspace-modules {
+  margin-top: 16px;
+}
+
+.workspace-modules fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.workspace-modules legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.workspace-modules label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-modules input[type="checkbox"] {
+  width: auto;
+}
+
+.workspace-modules button {
+  justify-self: start;
+}

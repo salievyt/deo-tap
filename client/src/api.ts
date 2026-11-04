@@ -8,7 +8,10 @@ export type Session = {
   logout_url?: string;
   sign_out_url?: string;
 };
+export type WorkspaceModule = "menu" | "store" | "page";
 export type Organization = {
+  business_type?: "cafe" | "retail" | "services" | "other" | null;
+  modules?: WorkspaceModule[] | null;
   id: number;
   name: string;
   role: "owner" | "admin" | "editor";

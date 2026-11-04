@@ -587,3 +587,26 @@ test('individual allow overrides a plan ban; publication restriction also covers
  assert.equal((await admin.request(path,'PATCH',{action:'permissions',feature_overrides:{stores:true},if_updated_at:sub.updated_at})).status,200);
  assert.equal((await user.request('/api/v1/menus','POST',{...menuData(org),kind:'store',order_phone:'996700123456'})).status,201);
 });
+
+test('workspace modules are stored per organization and configurable only by its owner', async () => {
+  const db = new LocalD1(), owner = new Client(db), editor = new Client(db, 'editor', 'editor@example.net');
+  const legacy = await owner.createOrg();
+  assert.equal(legacy.modules, null);
+  const path = '/api/v1/organizations';
+  assert.equal((await owner.request(path, 'POST', {name: 'Invalid', modules: ['unknown']})).status, 400);
+  const created = await owner.request(path, 'POST', {name: 'Магазин', business_type: 'retail', modules: ['store']});
+  assert.equal(created.status, 201);
+  const workspace = await created.json(), detail = `${path}/${workspace.id}`;
+  assert.equal(workspace.business_type, 'retail');
+  assert.deepEqual(workspace.modules, ['store']);
+
+  await editor.session();
+  db.sqlite.prepare('INSERT INTO memberships (organization_id,user_id,role) VALUES (?,?,?)').run(workspace.id, editor.user, 'editor');
+  assert.deepEqual((await (await editor.request(detail)).json()).modules, ['store']);
+  assert.equal((await editor.request(detail, 'PATCH', {modules: ['page']})).status, 403);
+  assert.equal((await owner.request(detail, 'PATCH', {modules: []})).status, 400);
+  assert.equal((await owner.request(detail, 'PATCH', {modules: ['store', 'page']})).status, 200);
+  const list = await (await owner.request(path)).json();
+  assert.deepEqual(list.find(item => item.id === workspace.id).modules, ['store', 'page']);
+  assert.equal(list.find(item => item.id === legacy.id).modules, null);
+});

@@ -26,19 +26,38 @@ const blankItem = (): MenuItem => ({
   image_url: "",
   available: true,
 });
+function newMenu(kind?: DigitalMenu["kind"]): Partial<DigitalMenu> {
+  return {
+    kind,
+    title: "",
+    title_kg: "",
+    title_en: "",
+    description: "",
+    description_kg: "",
+    description_en: "",
+    categories: [],
+  };
+}
+
 export function Menus({
   org,
+  kind,
+  startNew = false,
   role,
   onChange,
   onDirty,
 }: {
   org: number;
+  kind?: DigitalMenu["kind"];
+  startNew?: boolean;
   role: string;
   onChange: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
 }) {
   const [menus, setMenus] = useState<DigitalMenu[]>([]),
-    [draft, setDraft] = useState<Partial<DigitalMenu> | null>(null),
+    [draft, setDraft] = useState<Partial<DigitalMenu> | null>(() =>
+      startNew ? newMenu(kind) : null,
+    ),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -61,6 +80,12 @@ export function Menus({
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const store = draft?.kind === "store";
+  const listLabel =
+    kind === "store"
+      ? "Все магазины"
+      : kind === "menu"
+        ? "Все меню"
+        : "Все меню и магазины";
   const manager = ["owner", "admin"].includes(role);
   const titleKey =
     language === "ru" ? "title" : language === "kg" ? "title_kg" : "title_en";
@@ -303,27 +328,25 @@ export function Menus({
         Загружаем меню…
       </section>
     );
+  const visibleMenus = menus.filter(
+    (menu) => !kind || (menu.kind ?? "menu") === kind,
+  );
   if (!draft)
     return (
       <section>
         <div className="pages-heading">
           <p>
-            Создайте электронное меню или интернет-магазин с заказами в
-            WhatsApp.
+            {kind === "store"
+              ? "Создайте витрину с заказами в WhatsApp."
+              : kind === "menu"
+                ? "Создайте электронное меню для гостей."
+                : "Создайте электронное меню или интернет-магазин с заказами в WhatsApp."}
           </p>
           <button
             className="button dark"
             disabled={!manager}
             onClick={() => {
-              setDraft({
-                title: "",
-                title_kg: "",
-                title_en: "",
-                description: "",
-                description_kg: "",
-                description_en: "",
-                categories: [],
-              });
+              setDraft(newMenu(kind));
               setLanguage("ru");
               setPreview(false);
               setDirty(false);
@@ -332,7 +355,11 @@ export function Menus({
             }}
           >
             <Plus size={18} />
-            Создать меню или магазин
+            {kind === "store"
+              ? "Создать магазин"
+              : kind === "menu"
+                ? "Создать меню"
+                : "Создать меню или магазин"}
           </button>
         </div>
         {error && (
@@ -350,7 +377,7 @@ export function Menus({
           </div>
         )}
         <div className="organization-grid">
-          {menus.map((m) => (
+          {visibleMenus.map((m) => (
             <article className="cell organization-cell" key={m.id}>
               <div className="cell-title">
                 <UtensilsCrossed size={25} />
@@ -417,14 +444,20 @@ export function Menus({
             </article>
           ))}
         </div>
-        {!menus.length && (
+        {!visibleMenus.length && (
           <section className="cell empty">
             <UtensilsCrossed size={40} />
-            <h2>Меню, которое всегда под рукой</h2>
+            <h2>
+              {kind === "store"
+                ? "Ваши товары в одной витрине"
+                : "Меню, которое всегда под рукой"}
+            </h2>
             <p>
-              {manager
-                ? "Начните с первой категории и любимого блюда гостей."
-                : "Попросите владельца создать первое меню."}
+              {kind === "store"
+                ? "Создайте магазин, чтобы добавить товары и принимать заказы в WhatsApp."
+                : manager
+                  ? "Начните с первой категории и любимого блюда гостей."
+                  : "Попросите владельца создать первое меню."}
             </p>
           </section>
         )}
@@ -434,7 +467,7 @@ export function Menus({
     return (
       <section className="cell menu-tools">
         <button className="text-link" disabled={busy || saving} onClick={leave}>
-          <ArrowLeft size={17} /> Все меню и магазины
+          <ArrowLeft size={17} /> {listLabel}
         </button>
         <h2>
           {draft.title} · {quick ? "Наличие блюд" : "Статистика"}
@@ -514,7 +547,7 @@ export function Menus({
       <div className="editor-toolbar">
         <button className="text-link" disabled={busy || saving} onClick={leave}>
           <ArrowLeft size={17} />
-          Все меню и магазины
+          {listLabel}
         </button>
         <span className="badge">
           {saving
@@ -557,18 +590,20 @@ export function Menus({
               <h2>{store ? "Настройки магазина" : "Настройки меню"}</h2>
               <UtensilsCrossed size={21} />
             </div>
-            <label>
-              Тип проекта
-              <select
-                value={draft.kind ?? "menu"}
-                onChange={(e) =>
-                  update({ kind: e.target.value as "menu" | "store" })
-                }
-              >
-                <option value="menu">Электронное меню</option>
-                <option value="store">Интернет-магазин</option>
-              </select>
-            </label>
+            {!kind && (
+              <label>
+                Тип проекта
+                <select
+                  value={draft.kind ?? "menu"}
+                  onChange={(e) =>
+                    update({ kind: e.target.value as "menu" | "store" })
+                  }
+                >
+                  <option value="menu">Электронное меню</option>
+                  <option value="store">Интернет-магазин</option>
+                </select>
+              </label>
+            )}
             {store && (
               <label>
                 WhatsApp для заказов · международный номер

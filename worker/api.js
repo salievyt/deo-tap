@@ -242,28 +242,50 @@ async function tagsTarget(db, data, previous, org) {
   }
   return result;
 }
+const workspaceModules = ['menu', 'store', 'page'];
+function parseWorkspaceModules(value) {
+  if (!Array.isArray(value) || !value.length ||
+      value.some(module => !workspaceModules.includes(module)) ||
+      new Set(value).size !== value.length) fail(400, 'Выберите один или несколько модулей.');
+  return JSON.stringify(value);
+}
+function organizationData(row) {
+  const {modules, ...data} = row;
+  return {...data, modules: modules ? JSON.parse(modules) : null};
+}
 async function organizationsApi(request, db, user, route) {
   const method = request.method === 'HEAD' ? 'GET' : request.method;
   if (!route.length) {
     if (method === 'GET') {
-      const rows = await db.prepare('SELECT o.id,o.name,o.created_at,m.role FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.created_at DESC').bind(user.id).all();
-      return json(rows.results);
+      const rows = await db.prepare('SELECT o.id,o.name,o.created_at,o.business_type,o.modules,m.role FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.created_at DESC').bind(user.id).all();
+      return json(rows.results.map(organizationData));
     }
     if (method === 'POST') {
       const count = await db.prepare('SELECT COUNT(*) AS count FROM memberships WHERE user_id=? AND role=?').bind(user.id, 'owner').first();
       if (count.count >= (await accountSubscription(db,user.id)).limits.organizations && !isSystemAdmin(user)) fail(409, 'В пилотном кабинете доступно до 10 организаций.');
       const data = await payload(request), key = randomId(), stamp = now();
       const name = text(data.name, 'Название организации', 200, true);
+      const businessType = data.business_type ?? null;
+      if (businessType !== null && !['cafe', 'retail', 'services', 'other'].includes(businessType)) fail(400, 'Выберите тип бизнеса.');
+      const modules = data.modules === undefined ? null : parseWorkspaceModules(data.modules);
       await db.batch([
-        db.prepare('INSERT INTO organizations (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(key, name, stamp, stamp),
+        db.prepare('INSERT INTO organizations (id,name,created_at,updated_at,business_type,modules) VALUES (?,?,?,?,?,?)').bind(key, name, stamp, stamp, businessType, modules),
         db.prepare('INSERT INTO memberships (organization_id,user_id,role) VALUES (?,?,?)').bind(key, user.id, 'owner'),
         audit(db, user, key, 'organization', key, 'organization_created'),
       ]);
-      return json({id: key, name, role: 'owner', created_at: stamp}, 201);
+      return json(organizationData({id: key, name, role: 'owner', created_at: stamp, business_type: businessType, modules}), 201);
     }
-  } else if (route.length === 1 && method === 'GET') {
+  } else if (route.length === 1 && ['GET', 'PATCH'].includes(method)) {
     const row = await organization(db, user, route[0]);
-    return json({id: row.id, name: row.name, role: row.role, created_at: row.created_at});
+    if (method === 'PATCH') {
+      requireRole(row, ['owner']);
+      row.modules = parseWorkspaceModules((await payload(request)).modules);
+      await db.batch([
+        db.prepare('UPDATE organizations SET modules=?,updated_at=? WHERE id=?').bind(row.modules, now(), row.id),
+        audit(db, user, row.id, 'organization', row.id, 'organization_modules_updated'),
+      ]);
+    }
+    return json(organizationData({id: row.id, name: row.name, role: row.role, created_at: row.created_at, business_type: row.business_type, modules: row.modules}));
   } else if (route.length === 2 && route[1] === 'members') {
     const org = await organization(db, user, route[0]);
     await requireFeature(db,user,org.id,'team');
@@ -496,7 +518,7 @@ export async function handleApi(request, env) {
     const db = env.DB;
     if (!db) fail(503, 'Хранилище временно недоступно.');
     if (path === '/readyz') {
-      await db.prepare('SELECT id FROM organizations LIMIT 1').first();
+      await db.prepare('SELECT id,business_type,modules FROM organizations LIMIT 1').first();
       await db.prepare('SELECT key FROM rate_limits LIMIT 1').first();
       await db.prepare('SELECT user_id FROM subscriptions LIMIT 1').first();
       await db.prepare('SELECT id FROM subscription_events LIMIT 1').first();
