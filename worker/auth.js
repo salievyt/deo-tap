@@ -1,3 +1,4 @@
+import { loginEmail } from './login-email.js';
 import { isSystemAdmin } from './system-access.js';
 import * as oauth from 'oauth4webapi';
 import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from 'jose';
@@ -262,7 +263,7 @@ async function requestEmail(request, env, helpers, current) {
   await env.DB.prepare('INSERT INTO auth_email_challenges (id,email,email_hash,browser_hash,code_hash,attempts,created_at,expires_at) VALUES (?,?,?,?,?,0,?,?)').bind(challenge, address, addressHash, browserHash, await mac(current.secret, `otp:${challenge}:${address}:${code}`), time, time + TEN_MINUTES).run();
   let mailStage = 'resend_request', mailStatus;
   try {
-    const result = await network('https://api.resend.com/emails', {method: 'POST', headers: {'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `deo-login-${challenge}`}, body: JSON.stringify({from: env.MAIL_FROM, to: [address], subject: 'Код входа в DEO TAP', text: `Ваш код входа в DEO TAP: ${code}\n\nКод действует 10 минут. Введите его в том же браузере, где запросили вход. Никому не сообщайте код. Если вы не запрашивали вход, проигнорируйте письмо.`})});
+    const result = await network('https://api.resend.com/emails', {method: 'POST', headers: {'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `deo-login-${challenge}`}, body: JSON.stringify({from: env.MAIL_FROM, to: [address], ...loginEmail(code)})});
     mailStage = 'resend_response'; mailStatus = result.status;
     let body;
     try { body = await result.json(); } catch { throw new AuthFailure('AUTH_PROVIDER_RESPONSE_INVALID'); }

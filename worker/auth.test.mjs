@@ -132,6 +132,10 @@ test('email sends a real provider request, binds the code, starts isolated non-s
   const challenge = await client.requestCode('  Member@Example.net  ');
   assert.equal(challenge.code_length, 6); assert.equal(challenge.expires_in, 600); assert.equal(challenge.resend_after, 60);
   assert.deepEqual(captured.emails[0].to, ['member@example.net']);
+  assert.match(captured.emails[0].html, /<html lang="ru">/);
+  assert.match(captured.emails[0].html, /https:\/\/tap\.deo-core\.codes\/images\/brand\/deocore-logo\.png/);
+  assert.ok(captured.emails[0].html.includes(codeFrom(captured)));
+  assert.match(captured.emails[0].html, /10 минут/);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
   const stored = db.sqlite.prepare('SELECT * FROM auth_email_challenges').get(), code = codeFrom(captured);
   assert.notEqual(stored.code_hash, code); assert.notEqual(stored.browser_hash, client.cookies.get('__Host-deo_challenge'));
