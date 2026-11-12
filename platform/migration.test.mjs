@@ -50,3 +50,13 @@ test('Vercel ignores spoofed Sites identity and preserves public menu data throu
  assert.equal((await client.DB.prepare('SELECT views FROM menu_views WHERE menu_id=1').first()).views,1);
  assert.equal((await fetchVercel(new Request('https://tap.deo-core.codes/_platform/storage/config'),nodeEnv)).status,404);
 });
+
+test('Vercel rewrite restores routes and rejects ambiguous routing parameters',async()=>{
+ const {env,client}=setup(),nodeEnv={...env,DB:client.DB};
+ const r=await fetchVercel(new Request('https://tap.deo-core.codes/api/server?__deo_route=/readyz'),nodeEnv);
+ assert.equal(r.status,200);
+ const bad=await fetchVercel(new Request('https://tap.deo-core.codes/api/server?__deo_route=/readyz&__deo_route=/healthz'),nodeEnv);
+ assert.equal(bad.status,400);
+ const post=await fetchVercel(new Request('https://tap.deo-core.codes/api/server?__deo_route=/api/v1/organizations',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"name":"Untrusted"}'}),nodeEnv);
+ assert.equal(post.status,401);
+});
