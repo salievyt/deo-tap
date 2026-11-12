@@ -1,0 +1,81 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build:vercel",
+  "installCommand": "npm ci && npm ci --prefix client",
+  "outputDirectory": "client/dist",
+  "functions": {
+    "api/server.js": {
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api/server?__deo_route=/api/:path*"
+    },
+    {
+      "source": "/internal/:path*",
+      "destination": "/api/server?__deo_route=/internal/:path*"
+    },
+    {
+      "source": "/media/:path*",
+      "destination": "/api/server?__deo_route=/media/:path*"
+    },
+    {
+      "source": "/p/:path*",
+      "destination": "/api/server?__deo_route=/p/:path*"
+    },
+    {
+      "source": "/m/:path*",
+      "destination": "/api/server?__deo_route=/m/:path*"
+    },
+    {
+      "source": "/t/:path*",
+      "destination": "/api/server?__deo_route=/t/:path*"
+    },
+    {
+      "source": "/demo/:path*",
+      "destination": "/api/server?__deo_route=/demo/:path*"
+    },
+    {
+      "source": "/healthz",
+      "destination": "/api/server?__deo_route=/healthz"
+    },
+    {
+      "source": "/readyz",
+      "destination": "/api/server?__deo_route=/readyz"
+    },
+    {
+      "source": "/signin-with-chatgpt",
+      "destination": "/api/server?__deo_route=/signin-with-chatgpt"
+    },
+    {
+      "source": "/signout-with-chatgpt",
+      "destination": "/api/server?__deo_route=/signout-with-chatgpt"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    }
+  ]
+}

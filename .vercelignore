@@ -1,0 +1,13 @@
+.git
+.vercel
+.sites-runtime
+.openai
+node_modules
+client/node_modules
+client/dist
+dist
+db
+drizzle
+docs
+**/*.test.mjs
+**/.env*

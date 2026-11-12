@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "validate": "node scripts/validate-artifact.mjs"
+    "validate": "node scripts/validate-artifact.mjs",
+    "build:vercel": "node scripts/build-vercel.mjs"
   },
   "dependencies": {
     "jose": "^6.2.13",
@@ -13,5 +14,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.12"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }
