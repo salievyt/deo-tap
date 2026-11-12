@@ -8,7 +8,6 @@ import {
   Mail,
   MessageCircle,
   Send,
-  Waves,
 } from "lucide-react";
 import { api, ApiError, type Session } from "./api";
 import {
@@ -312,8 +311,8 @@ export function Auth({
         aria-labelledby="auth-title"
       >
         <a className="logo" href="/" aria-label="DEO TAP — главная">
-          <span className="logo-icon">
-            <Waves size={23} />
+          <span className="auth-brand-mark">
+            <img src="/images/brand/deocore-logo.svg" alt="" width="42" height="42" />
           </span>
           DEO<span className="logo-light">TAP</span>
         </a>
@@ -498,6 +497,9 @@ export function Auth({
                     <input
                       ref={codeRef}
                       className="auth-code"
+                      placeholder="000000"
+                      size={6}
+                      spellCheck={false}
                       type="text"
                       name="code"
                       value={code}
