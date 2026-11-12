@@ -4,10 +4,10 @@ import {
   SubscriptionEditor,
   subscriptionStatuses,
   type Subscription,
-} from "./Subscription";
-import { PlanEditor } from "./PlanEditor";
-import { api } from "./api";
-import "./systemAdmin.css";
+} from "../subscription/Subscription";
+import { PlanEditor } from "../subscription/PlanEditor";
+import { api } from "../../shared/api";
+import "./system-admin.css";
 
 type Section =
   "organizations" | "users" | "pages" | "menus" | "tags" | "audit" | "plans";

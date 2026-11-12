@@ -1,0 +1,130 @@
+/* Digital pages feature: block editor and phone preview. */
+
+.phone {
+  width: 258px;
+  min-height: 505px;
+  border-radius: 39px;
+  padding: 8px;
+  background: #fff9efdb;
+  border: 6px solid #ffffffc9;
+  transform: rotate(7deg);
+  position: relative;
+  box-shadow: 15px 25px 60px #85542d26;
+}
+
+@media (max-width: 540px) {
+  .phone {
+    width: 235px;
+    transform: rotate(5deg);
+    margin-left: 35px;
+  }
+}
+
+.block-editor {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px;
+  margin: 0;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.block-editor legend {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+
+.add-blocks {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.add-blocks .button {
+  font-size: 12px;
+  min-height: 44px;
+  padding: 10px 14px;
+}
+
+.page-preview {
+  border: 1px solid #e5e6df;
+  border-radius: 28px;
+  padding: 30px 22px;
+  max-width: 430px;
+  background: #fff;
+  color: #22291e;
+  box-shadow: 0 16px 45px #2327190a;
+  overflow-wrap: anywhere;
+}
+
+.preview-business-header {
+  text-align: center;
+}
+
+.page-preview img {
+  width: 88px;
+  height: 88px;
+  border-radius: 24px;
+  object-fit: cover;
+  margin: 0 auto 22px;
+}
+
+.page-preview .eyebrow {
+  font-size: 9px;
+  letter-spacing: 1.5px;
+}
+
+.page-preview h2 {
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 600;
+  margin: 18px 0;
+}
+
+.page-preview p {
+  font-size: 14px;
+  white-space: pre-wrap;
+  color: #54584e;
+}
+
+.page-preview section {
+  margin-top: 22px;
+}
+
+.page-preview h3 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 7px;
+}
+
+.preview-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 15px 20px;
+  border-radius: 14px;
+  background: #a94709;
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.forest .preview-link {
+  background: #33523a;
+}
+
+.graphite .preview-link {
+  background: #292c28;
+}
+
+.page-preview > small {
+  display: block;
+  text-align: center;
+  margin-top: 40px;
+  font-size: 12px;
+  color: #5d6357;
+}

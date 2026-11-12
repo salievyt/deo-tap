@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowUpRight, Waves } from "lucide-react";
-import { businessDetails as business } from "./businessDetails";
+import { businessDetails as business } from "../../shared/businessDetails";
 import "./privacy.css";
 
 export function Privacy() {

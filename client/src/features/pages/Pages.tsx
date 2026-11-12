@@ -13,7 +13,9 @@ import {
   ArrowLeft,
   Download,
 } from "lucide-react";
-import { api, type DigitalPage, type PageBlock } from "./api";
+import { api, type DigitalPage, type PageBlock } from "../../shared/api";
+import "../../styles/editor.css";
+import "./pages.css";
 const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
 function newPage(): Partial<DigitalPage> {
   return {

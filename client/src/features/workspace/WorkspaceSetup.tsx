@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { WorkspaceModule } from "./api";
+import type { WorkspaceModule } from "../../shared/api";
 
 export const moduleLabels: Record<WorkspaceModule, string> = {
   menu: "QR-меню для гостей",

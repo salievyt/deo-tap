@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type DigitalPage, type DigitalMenu, type Tag } from "./api";
+import { type DigitalPage, type DigitalMenu, type Tag } from "../../shared/api";
 export function TagTarget({
   pages,
   menus,

@@ -13,7 +13,9 @@ import {
   Check,
   Download,
 } from "lucide-react";
-import { api, type DigitalMenu, type MenuCategory, type MenuItem } from "./api";
+import { api, type DigitalMenu, type MenuCategory, type MenuItem } from "../../shared/api";
+import "../../styles/editor.css";
+import "./menus.css";
 const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
 const blankItem = (): MenuItem => ({
   title: "",

@@ -1,4 +1,4 @@
-import {ApiError} from "./api";
+import {ApiError} from "../../shared/api";
 export async function uploadMenuPhoto(file: File, org: number): Promise<string> {
   if (file.size > 20 * 1024 * 1024) throw new Error("Выберите фото до 20 МБ.");
   if (!file.type.startsWith("image/")) throw new Error("Выберите изображение.");

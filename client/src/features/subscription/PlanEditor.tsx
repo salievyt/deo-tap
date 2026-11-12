@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api } from "../../shared/api";
 import {
   FEATURES,
   LIMITS,
   type FeatureKey,
   type LimitKey,
-} from "../../shared/plan-policy.js";
-import { subscriptionQuote } from "../../shared/subscription-pricing.js";
+} from "../../../../shared/plan-policy.js";
+import { subscriptionQuote } from "../../../../shared/subscription-pricing.js";
 export type Plan = {
   id: "basic" | "smart" | "business";
   name: string;

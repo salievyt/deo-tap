@@ -10,7 +10,7 @@ import {
   Waves,
   X,
 } from "lucide-react";
-import { businessDetails as business } from "./businessDetails";
+import { businessDetails as business } from "../../shared/businessDetails";
 import "./landing.css";
 
 /* ------------------------------------------------------------------ */

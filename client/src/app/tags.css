@@ -1,0 +1,181 @@
+/* NFC/QR tags screen: list, filters, QR cell, status. */
+
+.tag-icon {
+  background: var(--soft);
+  padding: 10px;
+  border-radius: 12px;
+}
+
+.qr-cell {
+  grid-column: span 2;
+  background: #e6eada;
+  color: #303b2d;
+}
+
+.qr-cell h2 {
+  font-size: 23px;
+  line-height: 1.2;
+  font-weight: 600;
+  margin-top: 16px;
+}
+
+.qr-cell p {
+  font-size: 12px;
+  max-width: 260px;
+  margin-top: 12px;
+}
+
+.qr-cell {
+  grid-row: span 2;
+  position: relative;
+}
+
+.qr-cell > svg {
+  position: absolute;
+  right: 25px;
+  top: 26px;
+}
+
+.qr-cell .text-link {
+  position: absolute;
+  bottom: 22px;
+  left: 24px;
+}
+
+.status-cell {
+  grid-column: span 4;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  grid-row: span 1;
+}
+
+.status-cell h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.status-cell p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
+.small-pill {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+.data-panel {
+  background: var(--surface);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+}
+
+.filters {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.filters label:first-child {
+  flex: 1;
+  max-width: 400px;
+}
+
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tag-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  margin-top: 25px;
+  padding-top: 20px;
+}
+
+.tag-actions .button {
+  font-size: 12px;
+}
+
+@media (max-width: 540px) {
+  .qr-cell {
+    min-height: 270px;
+  }
+  .status-cell {
+    align-items: start;
+    flex-wrap: wrap;
+    gap: 13px;
+  }
+  .status-cell > div {
+    flex: 1;
+    min-width: 180px;
+  }
+  .status-cell h2 {
+    font-size: 17px;
+  }
+  .small-pill {
+    margin-left: 37px;
+  }
+  .filters {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .filters label:first-child {
+    max-width: none;
+  }
+  .data-panel {
+    padding: 17px;
+  }
+}
+
+@media (min-width: 541px) {
+  .qr-cell {
+    grid-row: span 1;
+  }
+  .qr-cell h2 {
+    margin-top: 0;
+    font-size: 20px;
+  }
+  .qr-cell p {
+    max-width: 80%;
+    font-size: 12px;
+    margin-top: 7px;
+  }
+  .qr-cell .text-link {
+    bottom: 12px;
+    font-size: 12px;
+  }
+  .status-cell {
+    grid-column: span 2;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .status-cell > div {
+    flex: 1;
+    min-width: 140px;
+  }
+  .status-cell h2 {
+    font-size: 16px;
+  }
+  .status-cell p {
+    font-size: 12px;
+  }
+  .small-pill {
+    margin-left: 36px;
+  }
+}

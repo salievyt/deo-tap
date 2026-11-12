@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { CalendarDays, ShieldCheck, X } from "lucide-react";
-import { FEATURES, LIMITS, type FeatureKey } from "../../shared/plan-policy.js";
+import { FEATURES, LIMITS, type FeatureKey } from "../../../../shared/plan-policy.js";
 import { type Plan } from "./PlanEditor";
-import { api } from "./api";
-import { businessDetails } from "./businessDetails";
+import { api } from "../../shared/api";
+import { businessDetails } from "../../shared/businessDetails";
 import {
   subscriptionQuote,
   type SubscriptionQuote,
-} from "../../shared/subscription-pricing.js";
+} from "../../../../shared/subscription-pricing.js";
 import "./subscription.css";
 export type Subscription = {
   user_id: string;

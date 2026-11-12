@@ -9,7 +9,7 @@ import {
   MessageCircle,
   Send,
 } from "lucide-react";
-import { api, ApiError, type Session } from "./api";
+import { api, ApiError, type Session } from "../../shared/api";
 import {
   authCallbackMessage,
   fallbackAuthProviders,

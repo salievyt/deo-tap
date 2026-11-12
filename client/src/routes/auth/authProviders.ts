@@ -1,4 +1,4 @@
-import type { Session } from "./api";
+import type { Session } from "../../shared/api";
 
 export type AuthProviderId = "email" | "google" | "telegram" | "chatgpt";
 export type AuthProvider = {

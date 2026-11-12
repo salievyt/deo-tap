@@ -1,3 +1,86 @@
+/* Sign-in screen (shared base). Page-specific overrides follow below. */
+
+.auth-card {
+  background: #ffffffdb;
+  padding: 40px;
+  border: 1px solid white;
+  border-radius: 28px;
+  max-width: 440px;
+  width: 100%;
+  box-shadow: 0 20px 80px #70451c0f;
+}
+
+.auth-card .logo {
+  margin-bottom: 40px;
+}
+
+.auth-card h1 {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -1px;
+  margin: 15px 0 10px;
+}
+
+.auth-card > p {
+  font-size: 14px;
+  color: #62645c;
+  margin-bottom: 28px;
+}
+
+.auth-card form {
+  display: grid;
+  gap: 20px;
+}
+
+.auth-card small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #62645c;
+  margin-top: 25px;
+}
+
+.auth-card input {
+  background: white;
+  color: #242620;
+  border-color: #d4d5cf;
+}
+
+.back {
+  position: absolute;
+  top: 25px;
+  left: 30px;
+  font-size: 13px;
+}
+
+@media (max-width: 540px) {
+  .auth-card {
+    padding: 28px;
+  }
+  .auth-card .eyebrow {
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+}
+
+.auth-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 20px;
+  gap: 5px;
+}
+
+.auth-links .text-link {
+  font-size: 12px;
+}
+
+.auth-card .helper {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* --- sign-in layout, glass card and form controls --- */
 .auth-unified {
   min-height: 100svh;
   padding: 88px 24px 48px;

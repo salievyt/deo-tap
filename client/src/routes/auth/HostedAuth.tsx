@@ -1,5 +1,5 @@
 import { Auth } from "./Auth";
-import type { Session } from "./api";
+import type { Session } from "../../shared/api";
 
 /** Hosted auth shares the chooser; capabilities decide which methods can run. */
 export function HostedAuth({

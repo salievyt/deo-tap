@@ -1,0 +1,216 @@
+/* Cabinet overview: bento grid, metrics and summaries. */
+
+.bento {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 174px;
+  gap: 12px;
+}
+
+.lead-cell {
+  grid-column: span 2;
+  grid-row: span 2;
+  background: #f0d2ad;
+  color: #2b3024;
+  position: relative;
+  overflow: hidden;
+  padding: 30px;
+}
+
+.lead-cell h2 {
+  font-size: 34px;
+  line-height: 1.1;
+  letter-spacing: -1.3px;
+  margin: 24px 0 15px;
+  position: relative;
+  z-index: 1;
+  overflow-wrap: anywhere;
+}
+
+.lead-cell p {
+  font-size: 13px;
+  max-width: 290px;
+  position: relative;
+  z-index: 1;
+}
+
+.lead-cell .button {
+  margin-top: 25px;
+  position: relative;
+  z-index: 1;
+}
+
+.lead-art {
+  position: absolute;
+  right: -25px;
+  bottom: 45px;
+  color: #c8995e;
+  opacity: 0.35;
+  transform: rotate(-25deg);
+}
+
+.lead-cell > small {
+  position: absolute;
+  left: 30px;
+  bottom: 26px;
+  font-size: 8px;
+  letter-spacing: 1.7px;
+}
+
+.cell-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.metric > strong {
+  display: block;
+  font-size: 52px;
+  line-height: 1;
+  letter-spacing: -2px;
+  font-weight: 500;
+  margin: 19px 0 8px;
+}
+
+.metric p {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tags-summary {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  color: var(--text);
+  padding: 21px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.summary-row:hover {
+  background: var(--soft);
+}
+
+.summary-row > svg {
+  margin-left: auto;
+}
+
+.summary-row strong {
+  display: block;
+  font-size: 13px;
+}
+
+.summary-row small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+@media (min-width: 1400px) {
+  .bento {
+    grid-auto-rows: 190px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .bento {
+    grid-auto-rows: 190px;
+  }
+  .metric > strong {
+    font-size: 44px;
+  }
+  .lead-cell h2 {
+    font-size: 29px;
+  }
+  .lead-cell > small {
+    left: 20px;
+  }
+}
+
+@media (max-width: 800px) {
+  .bento {
+    grid-auto-rows: 180px;
+  }
+  .lead-cell {
+    padding: 24px;
+  }
+  .lead-cell h2 {
+    font-size: 29px;
+  }
+  .lead-cell p {
+    font-size: 12px;
+  }
+  .metric > strong {
+    font-size: 43px;
+  }
+  .metric .cell-label {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 540px) {
+  .bento {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .lead-cell {
+    min-height: 340px;
+  }
+  .lead-cell h2 {
+    font-size: 32px;
+    max-width: 95%;
+  }
+  .lead-cell p {
+    max-width: 270px;
+  }
+  .metric {
+    min-height: 175px;
+  }
+  .metric .cell-label {
+    font-size: 13px;
+  }
+  .metric > strong {
+    font-size: 52px;
+  }
+  .metric p {
+    font-size: 12px;
+  }
+  .tags-summary {
+    min-height: 285px;
+  }
+}
+
+@media (min-width: 541px) {
+  .tags-summary {
+    grid-row: span 1;
+  }
+  .summary-row {
+    padding: 9px 0;
+  }
+  .summary-row .tag-icon {
+    padding: 6px;
+  }
+  .tags-summary .empty.compact {
+    padding: 10px 0;
+    gap: 7px;
+  }
+}
+
+.metric p {
+  font-size: 12px;
+}
+
+.cell-label {
+  font-size: 12px;
+}
