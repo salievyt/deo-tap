@@ -13,7 +13,20 @@ import {
   Check,
   Download,
 } from "lucide-react";
-import { api, type DigitalMenu, type MenuCategory, type MenuItem } from "../../shared/api";
+import {
+  api,
+  type DigitalMenu,
+  type MenuCategory,
+  type MenuItem,
+  type OrganizationTheme,
+} from "../../shared/api";
+import { ThemeEditor } from "../theme/ThemeEditor";
+import {
+  MENU_DEFAULT,
+  previewTheme,
+  resolveTheme,
+  type Theme,
+} from "../theme/brandTheme";
 import "../../styles/editor.css";
 import "./menus.css";
 const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
@@ -38,6 +51,7 @@ function newMenu(kind?: DigitalMenu["kind"]): Partial<DigitalMenu> {
     description_kg: "",
     description_en: "",
     categories: [],
+    theme: null,
   };
 }
 
@@ -76,6 +90,7 @@ export function Menus({
     days: { day: string; views: number }[];
   } | null>(null);
   const [quick, setQuick] = useState(false);
+  const [orgTheme, setOrgTheme] = useState<OrganizationTheme | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const revision = useRef(0);
@@ -100,6 +115,18 @@ export function Menus({
   useEffect(() => {
     onDirty(dirty);
   }, [dirty, onDirty]);
+  useEffect(() => {
+    // Organization style for new drafts (managers only; editors get it per menu).
+    let current = true;
+    setOrgTheme(null);
+    if (manager)
+      api<OrganizationTheme>(`organizations/${org}/theme`)
+        .then((t) => current && setOrgTheme(t))
+        .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [org, manager]);
   useEffect(() => {
     let current = true;
     setLoading(true);
@@ -544,6 +571,11 @@ export function Menus({
         )}
       </section>
     );
+  const orgLayer: Theme | null =
+    (draft.id ? draft.organization_theme : orgTheme?.theme) ?? null;
+  const inherited = resolveTheme(null, orgLayer, MENU_DEFAULT);
+  const effective = resolveTheme(draft.theme ?? null, orgLayer, MENU_DEFAULT);
+  const look = previewTheme(effective, [MENU_DEFAULT]);
   return (
     <section className="menu-editor">
       <div className="editor-toolbar">
@@ -663,6 +695,25 @@ export function Menus({
                 onChange={(e) => update({ [descriptionKey]: e.target.value })}
               />
             </label>
+            <ThemeEditor
+              value={draft.theme ?? null}
+              inherited={inherited}
+              org={org}
+              disabled={busy}
+              serverWarnings={dirty ? [] : (draft.theme_warnings ?? [])}
+              suggested={orgLayer ? null : (orgTheme?.suggested_preset ?? null)}
+              inheritNote={
+                orgLayer
+                  ? "Сейчас используется стиль организации."
+                  : store
+                    ? "Свой стиль не задан: магазин выглядит как раньше."
+                    : "Свой стиль не задан: меню выглядит как раньше."
+              }
+              inheritLabel={
+                orgLayer ? "Использовать стиль организации" : "Вернуть классический вид"
+              }
+              onChange={(theme) => update({ theme })}
+            />
             <div className="block-heading">
               <h2>{store ? "Категории и товары" : "Категории и блюда"}</h2>
               <small>{draft.categories?.length ?? 0} / 30</small>
@@ -955,7 +1006,20 @@ export function Menus({
             <Eye size={16} />
             Предпросмотр · {language.toUpperCase()}
           </div>
-          <div className="menu-preview">
+          <div
+            className={`menu-preview ${look.className}`}
+            style={look.style}
+          >
+            {look.themed && effective.cover_url && (
+              <img
+                className="preview-cover"
+                src={effective.cover_url}
+                alt=""
+                width="1200"
+                height="600"
+                referrerPolicy="no-referrer"
+              />
+            )}
             <span className="eyebrow">
               {store ? "МАГАЗИН" : "МЕНЮ"} · DEO TAP
             </span>
@@ -994,6 +1058,9 @@ export function Menus({
                             <span className="badge">Нет в наличии</span>
                           )}
                         </div>
+                        {look.themed && store && dish.available && (
+                          <span className="preview-brand-button">В корзину</span>
+                        )}
                       </div>
                     </article>
                   ))}

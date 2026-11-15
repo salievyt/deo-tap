@@ -49,12 +49,13 @@
 }
 
 .page-preview {
-  border: 1px solid #e5e6df;
-  border-radius: 28px;
+  border: 1px solid var(--brand-border, #e5e6df);
+  border-radius: var(--brand-radius-card, 28px);
   padding: 30px 22px;
   max-width: 430px;
-  background: #fff;
-  color: #22291e;
+  background: var(--brand-bg, #fff);
+  color: var(--brand-text, #22291e);
+  font-family: var(--brand-font, inherit);
   box-shadow: 0 16px 45px #2327190a;
   overflow-wrap: anywhere;
 }
@@ -86,7 +87,7 @@
 .page-preview p {
   font-size: 14px;
   white-space: pre-wrap;
-  color: #54584e;
+  color: var(--brand-muted, #54584e);
 }
 
 .page-preview section {
@@ -106,9 +107,9 @@
   gap: 12px;
   min-height: 52px;
   padding: 15px 20px;
-  border-radius: 14px;
-  background: #a94709;
-  color: white;
+  border-radius: var(--brand-radius-btn, 14px);
+  background: var(--brand-primary, #a94709);
+  color: var(--brand-button-text, white);
   font-size: 14px;
   font-weight: 600;
 }
@@ -126,5 +127,29 @@
   text-align: center;
   margin-top: 40px;
   font-size: 12px;
-  color: #5d6357;
+  color: var(--brand-faint, #5d6357);
 }
+
+/* Brand theme preview: only active when the editor sets --brand-* vars and
+   btn-* classes (themed drafts); unthemed previews keep the rules above. */
+.page-preview.btn-pill .preview-link {
+  border-radius: 999px;
+}
+
+.page-preview.btn-outline .preview-link {
+  background: transparent;
+  color: var(--brand-primary);
+  box-shadow: inset 0 0 0 2px var(--brand-primary);
+}
+
+.page-preview.classic .preview-link {
+  background: var(--brand-surface);
+  color: var(--brand-text);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+  border-radius: var(--brand-radius-card);
+}
+
+.page-preview.classic .preview-link svg {
+  color: var(--brand-primary);
+}
+

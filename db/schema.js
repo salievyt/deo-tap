@@ -7,6 +7,8 @@ export const users = sqliteTable('users', {
 export const organizations = sqliteTable('organizations', {
   id: integer('id').primaryKey(), name: text('name').notNull(),
   businessType: text('business_type'), modules: text('modules'),
+  // Brand theme layer (shared/theme.js validateTheme output) as JSON; null = not set.
+  themeJson: text('theme_json'),
   createdAt: text('created_at').notNull(), updatedAt: text('updated_at').notNull(),
 });
 export const memberships = sqliteTable('memberships', {

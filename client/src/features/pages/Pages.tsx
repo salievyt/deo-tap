@@ -13,7 +13,20 @@ import {
   ArrowLeft,
   Download,
 } from "lucide-react";
-import { api, type DigitalPage, type PageBlock } from "../../shared/api";
+import {
+  api,
+  type DigitalPage,
+  type OrganizationTheme,
+  type PageBlock,
+} from "../../shared/api";
+import { ThemeEditor } from "../theme/ThemeEditor";
+import {
+  PAGE_LEGACY,
+  pageFallback,
+  previewTheme,
+  resolveTheme,
+  type Theme,
+} from "../theme/brandTheme";
 import "../../styles/editor.css";
 import "./pages.css";
 const hostedQr = import.meta.env.VITE_HOSTED_SIWC === "1";
@@ -24,6 +37,7 @@ function newPage(): Partial<DigitalPage> {
     logo_url: "",
     accent: "orange",
     blocks: [],
+    theme: null,
   };
 }
 
@@ -50,11 +64,25 @@ export function Pages({
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [dirty, setDirty] = useState(false),
-    [preview, setPreview] = useState(false);
+    [preview, setPreview] = useState(false),
+    [orgTheme, setOrgTheme] = useState<OrganizationTheme | null>(null);
   useEffect(() => {
     onDirty(dirty);
   }, [dirty, onDirty]);
   const manager = ["owner", "admin"].includes(role);
+  useEffect(() => {
+    // New drafts have no server response yet; managers (who create pages) read
+    // the organization style directly. Editors get it with each saved page.
+    let current = true;
+    setOrgTheme(null);
+    if (manager)
+      api<OrganizationTheme>(`organizations/${org}/theme`)
+        .then((t) => current && setOrgTheme(t))
+        .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [org, manager]);
   async function load() {
     const all = await api<DigitalPage[]>("pages");
     setPages(all.filter((p) => p.organization === org));
@@ -127,6 +155,7 @@ export function Pages({
         logo_url: draft.logo_url,
         accent: draft.accent,
         blocks: draft.blocks,
+        theme: draft.theme ?? null,
       };
       const result = await api<DigitalPage>(
         draft.id ? `pages/${draft.id}` : "pages",
@@ -279,6 +308,11 @@ export function Pages({
         )}
       </section>
     );
+  const orgLayer: Theme | null =
+    (draft.id ? draft.organization_theme : orgTheme?.theme) ?? null;
+  const inherited = resolveTheme(null, orgLayer, pageFallback(draft.accent));
+  const effective = resolveTheme(draft.theme ?? null, orgLayer, pageFallback(draft.accent));
+  const look = previewTheme(effective, PAGE_LEGACY);
   return (
     <section className="page-editor">
       <div className="editor-toolbar">
@@ -356,6 +390,7 @@ export function Pages({
                 placeholder="https://example.com/logo.png"
               />
             </label>
+            {effective.preset?.startsWith("legacy_") && (
             <label>
               Цвет кнопок
               <select
@@ -369,6 +404,24 @@ export function Pages({
                 <option value="graphite">Графит</option>
               </select>
             </label>
+            )}
+            <ThemeEditor
+              value={draft.theme ?? null}
+              inherited={inherited}
+              org={org}
+              disabled={busy}
+              serverWarnings={dirty ? [] : (draft.theme_warnings ?? [])}
+              suggested={orgLayer ? null : (orgTheme?.suggested_preset ?? null)}
+              inheritNote={
+                orgLayer
+                  ? "Сейчас используется стиль организации."
+                  : "Свой стиль не задан: страница выглядит как раньше, по выбранному цвету кнопок."
+              }
+              inheritLabel={
+                orgLayer ? "Использовать стиль организации" : "Вернуть классический вид"
+              }
+              onChange={(theme) => update({ theme })}
+            />
             <div className="block-heading">
               <h2>Блоки страницы</h2>
               <small>{draft.blocks?.length ?? 0} / 30</small>
@@ -566,7 +619,20 @@ export function Pages({
             <Eye size={16} />
             Предпросмотр · ещё не публикация
           </div>
-          <div className={`page-preview ${draft.accent}`}>
+          <div
+            className={`page-preview ${look.themed ? look.className : draft.accent}`}
+            style={look.style}
+          >
+            {look.themed && effective.cover_url && (
+              <img
+                className="preview-cover"
+                src={effective.cover_url}
+                alt=""
+                width="1200"
+                height="600"
+                referrerPolicy="no-referrer"
+              />
+            )}
             <div className="preview-business-header">
               {draft.logo_url?.startsWith("https://") && (
                 <img

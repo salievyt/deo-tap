@@ -20,6 +20,7 @@ import {
   CircleHelp,
   FileText,
   UtensilsCrossed,
+  Palette,
 } from "lucide-react";
 import {
   api,
@@ -50,6 +51,7 @@ import { SystemAdmin } from "../features/system-admin/SystemAdmin";
 import { Pages } from "../features/pages/Pages";
 import { Menus } from "../features/menus/Menus";
 import { TagTarget } from "../features/tags/TagTarget";
+import { OrgThemePanel } from "../features/theme/OrgThemePanel";
 import { type DigitalPage, type DigitalMenu } from "../shared/api";
 import {
   WorkspaceSetup,
@@ -93,6 +95,7 @@ export function App() {
     [subscription, setSubscription] = useState<Subscription | null>(null),
     [editorDirty, setEditorDirty] = useState(false),
     [startEditor, setStartEditor] = useState(false),
+    [themeOrg, setThemeOrg] = useState<number | null>(null),
     [org, setOrg] = useState(""),
     [page, setPage] = useState(
       location.pathname === "/app/admin"
@@ -858,6 +861,16 @@ export function App() {
                 >
                   Открыть пространство <ArrowUpRight size={18} />
                 </button>
+                {["owner", "admin"].includes(o.role) && (
+                  <button
+                    className="text-link"
+                    aria-expanded={themeOrg === o.id}
+                    aria-controls="org-theme-title"
+                    onClick={() => setThemeOrg(themeOrg === o.id ? null : o.id)}
+                  >
+                    <Palette size={18} /> Фирменный стиль
+                  </button>
+                )}
                 {o.role === "owner" && (
                   <form
                     className="workspace-modules"
@@ -895,6 +908,15 @@ export function App() {
                 )}
               </section>
             ))}
+            {themeOrg !== null && orgs.some((o) => o.id === themeOrg) && (
+              <OrgThemePanel
+                key={themeOrg}
+                org={themeOrg}
+                name={orgs.find((o) => o.id === themeOrg)?.name ?? ""}
+                onClose={() => setThemeOrg(null)}
+                onDirty={setEditorDirty}
+              />
+            )}
             {!orgs.length && (
               <section className="cell empty">
                 <Building2 size={36} />

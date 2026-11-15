@@ -1,6 +1,7 @@
 import {FEATURES,LIMITS} from '../shared/plan-policy.js';
 import {getPlan,getPlans,applyPlan} from './plan-policy.js';
 import { subscriptionQuote } from '../shared/subscription-pricing.js';
+import { ThemeError, validateTheme, safeTheme, resolveTheme, pageFallback, isPristine, cssVars, themeClasses, themeWarnings, MENU_DEFAULT, ORG_FALLBACK, PAGE_LEGACY, BUSINESS_PRESET } from '../shared/theme.js';
 import { PLANS, DAY, subscriptionData, accountSubscription, ensureSubscription, organizationSubscriptionActive } from './subscriptions.js';
 import { isSystemAdmin, SYSTEM_OWNER_EMAIL } from './system-access.js';
 import qrcode from 'qrcode-generator';
@@ -67,9 +68,27 @@ function publicMenuData(content) {
     return {...rest, price: priceString(price_cents)};
   })}))};
 }
-function serializeContent(row, kind) {
-  const content = parseContent(row);
-  return {id: row.id, organization: row.organization_id, slug: row.slug, ...(kind === 'menus' ? publicMenuData(content) : content), published: row.published_json !== null, published_at: row.published_at, updated_at: row.updated_at};
+function theme(value, field = 'Тема') {
+  try { return validateTheme(value); } catch (error) { if (error instanceof ThemeError) fail(400, `${field}: ${error.message}`); throw error; }
+}
+const themeFallback = (kind, content) => kind === 'pages' ? pageFallback(content.accent) : MENU_DEFAULT;
+// Stored org theme; tolerates a not-yet-migrated column (SELECT * never names it).
+function organizationTheme(row) {
+  try { return safeTheme(row?.theme_json ? JSON.parse(row.theme_json) : null); } catch { return null; }
+}
+async function organizationThemes(db, ids) {
+  const result = new Map();
+  for (const key of new Set(ids)) result.set(key, organizationTheme(await db.prepare('SELECT * FROM organizations WHERE id=?').bind(key).first()));
+  return result;
+}
+// Publishing freezes the complete resolved theme; computed fields never reach storage.
+function freezeTheme(kind, draft, orgTheme) {
+  return {...draft, theme: resolveTheme(draft.theme, orgTheme, themeFallback(kind, draft))};
+}
+function serializeContent(row, kind, orgTheme = null) {
+  const content = parseContent(row), own = safeTheme(content.theme), fallback = themeFallback(kind, content);
+  const resolved = resolveTheme(own, orgTheme, fallback);
+  return {id: row.id, organization: row.organization_id, slug: row.slug, ...(kind === 'menus' ? publicMenuData(content) : content), theme: own, organization_theme: orgTheme, theme_inherited: resolveTheme(null, orgTheme, fallback), theme_resolved: resolved, theme_warnings: themeWarnings(resolved), published: row.published_json !== null, published_at: row.published_at, updated_at: row.updated_at};
 }
 function serializeTag(row) {
   return {id: row.id, public_code: row.public_code, organization: row.organization_id, name: row.name, status: row.status, target_url: row.target_url, target_page: row.target_page, target_menu: row.target_menu, chip_type: row.chip_type, created_at: row.created_at, updated_at: row.updated_at};
@@ -192,6 +211,7 @@ function pageContent(data, previous = {}) {
     logo_url: https(value.logo_url, 'Логотип'), accent: value.accent,
   };
   if (!['orange', 'forest', 'graphite'].includes(result.accent)) fail(400, 'Неизвестный цвет.');
+  result.theme = theme(value.theme ?? null);
   if (!Array.isArray(value.blocks) || value.blocks.length > 30) fail(400, 'Допускается до 30 блоков.');
   result.blocks = value.blocks.map(block => {
     if (!block || !['link', 'text', 'phone'].includes(block.kind)) fail(400, 'Неизвестный тип блока.');
@@ -213,6 +233,7 @@ function menuContent(data, previous = {}) {
   result.order_phone = value.order_phone ?? "";
   if (!["menu", "store"].includes(result.kind)) fail(400, "Неизвестный тип проекта.");
   if (typeof result.order_phone !== "string" || (result.order_phone && !/^[0-9]{8,15}$/.test(result.order_phone)) || (result.kind === "store" && !result.order_phone)) fail(400, "Укажите WhatsApp: 8–15 цифр с кодом страны.");
+  result.theme = theme(value.theme ?? null);
   const categories = value.categories ?? [];
   if (!Array.isArray(categories) || categories.length > 30) fail(400, 'Допускается до 30 категорий.');
   let total = 0;
@@ -286,6 +307,23 @@ async function organizationsApi(request, db, user, route) {
       ]);
     }
     return json(organizationData({id: row.id, name: row.name, role: row.role, created_at: row.created_at, business_type: row.business_type, modules: row.modules}));
+  } else if (route.length === 2 && route[1] === 'theme' && ['GET', 'PATCH'].includes(method)) {
+    // Organization brand theme: owner/admin only; pages and menus inherit it on their next publish.
+    const org = await organization(db, user, route[0], MANAGERS);
+    let current = organizationTheme(org);
+    if (method === 'PATCH') {
+      if (!await organizationSubscriptionActive(db, org.id)) fail(402, 'Подписка владельца организации неактивна.');
+      const data = await payload(request);
+      if (!Object.hasOwn(data, 'theme')) fail(400, 'Передайте theme: объект темы или null.');
+      const next = theme(data.theme);
+      await db.batch([
+        db.prepare('UPDATE organizations SET theme_json=?,updated_at=? WHERE id=?').bind(next ? JSON.stringify(next) : null, now(), org.id),
+        audit(db, user, org.id, 'organization', org.id, 'organization_theme_updated', {theme: {before: current, after: next}}),
+      ]);
+      current = next;
+    }
+    const resolved = resolveTheme(current, null, ORG_FALLBACK);
+    return json({organization: org.id, theme: current, theme_resolved: resolved, theme_warnings: themeWarnings(resolved), suggested_preset: Object.hasOwn(BUSINESS_PRESET, org.business_type ?? '') ? BUSINESS_PRESET[org.business_type] : null});
   } else if (route.length === 2 && route[1] === 'members') {
     const org = await organization(db, user, route[0]);
     await requireFeature(db,user,org.id,'team');
@@ -318,7 +356,8 @@ async function contentApi(request, db, user, kind, route) {
   const method = request.method === 'HEAD' ? 'GET' : request.method;
   if (!route.length && method === 'GET') {
     const rows = await db.prepare(`SELECT r.* FROM ${kind} r JOIN memberships m ON m.organization_id=r.organization_id WHERE m.user_id=? ORDER BY r.created_at DESC`).bind(user.id).all();
-    return json(rows.results.map(row => serializeContent(row, kind)));
+    const themes = await organizationThemes(db, rows.results.map(row => row.organization_id));
+    return json(rows.results.map(row => serializeContent(row, kind, themes.get(row.organization_id))));
   }
   if (!route.length && method === 'POST') {
     const data = await payload(request), org = await organization(db, user, data.organization, MANAGERS);
@@ -332,7 +371,7 @@ async function contentApi(request, db, user, kind, route) {
       db.prepare(`INSERT INTO ${kind} (id,organization_id,slug,draft_json,created_at,updated_at) VALUES (?,?,?,?,?,?)`).bind(key, org.id, slug, JSON.stringify(content), stamp, stamp),
       audit(db, user, org.id, kind, key, `${kind === 'pages' ? 'page' : 'menu'}_created`),
     ]);
-    return json(serializeContent({id: key, organization_id: org.id, slug, draft_json: JSON.stringify(content), published_json: null, published_at: null, updated_at: stamp}, kind), 201);
+    return json(serializeContent({id: key, organization_id: org.id, slug, draft_json: JSON.stringify(content), published_json: null, published_at: null, updated_at: stamp}, kind, organizationTheme(org)), 201);
   }
   if (route.length < 1 || route.length > 2) fail(404, 'Маршрут не найден.');
   const row = await owned(db, user, kind, route[0]);
@@ -342,7 +381,8 @@ async function contentApi(request, db, user, kind, route) {
   if(route[1]==='qr') await requireFeature(db,user,row.organization_id,'qr');
   if(['publish','unpublish'].includes(route[1]) || (route[1]==='availability' && method==='PATCH')) await requireFeature(db,user,row.organization_id,'publishing');
   if (method !== 'GET' && !await organizationSubscriptionActive(db,row.organization_id)) fail(402,'Подписка владельца организации неактивна. Данные сохранены.');
-  if (route.length === 1 && method === 'GET') return json(serializeContent(row, kind));
+  const orgTheme = route.length === 1 || ['publish', 'unpublish'].includes(route[1]) ? (await organizationThemes(db, [row.organization_id])).get(row.organization_id) : null;
+  if (route.length === 1 && method === 'GET') return json(serializeContent(row, kind, orgTheme));
   if(route.length===2 && route[1]==='qr' && method==='GET'){if(!row.published_json)fail(409,'Сначала опубликуйте объект.');return qrResponse(`${new URL(request.url).origin}/${kind==='pages'?'p':'m'}/${row.slug}`,`deo-tap-${row.slug}`);}
   if (kind === 'menus' && route.length === 2 && route[1] === 'stats' && method === 'GET') {
     const since = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
@@ -378,19 +418,19 @@ async function contentApi(request, db, user, kind, route) {
     const changed = await db.prepare(`UPDATE ${kind} SET draft_json=?,updated_at=? WHERE id=? AND updated_at=?`).bind(JSON.stringify(draft), stamp, row.id, row.updated_at).run();
     if (!changed.meta.changes) fail(409, 'Черновик изменён на другом устройстве. Откройте меню заново.');
     await audit(db, user, row.organization_id, kind, row.id, `${kind === 'pages' ? 'page' : 'menu'}_draft_saved`).run();
-    return json(serializeContent({...row, draft_json: JSON.stringify(draft), updated_at: stamp}, kind));
+    return json(serializeContent({...row, draft_json: JSON.stringify(draft), updated_at: stamp}, kind, orgTheme));
   }
   if (route.length === 2 && ['publish', 'unpublish'].includes(route[1]) && method === 'POST') {
     requireRole(row, MANAGERS);
     const publish = route[1] === 'publish';
     const draft = kind === 'pages' ? pageContent(parseContent(row)) : menuContent(publicMenuData(parseContent(row)));
     if (publish && kind === 'menus' && !draft.categories.some(category => category.items.length)) fail(400, 'Добавьте хотя бы одно блюдо перед публикацией.');
-    const stamp = now(), snapshot = publish ? JSON.stringify(draft) : null;
+    const stamp = now(), snapshot = publish ? JSON.stringify(freezeTheme(kind, draft, orgTheme)) : null;
     await db.batch([
       db.prepare(`UPDATE ${kind} SET published_json=?,published_at=?,updated_at=? WHERE id=?`).bind(snapshot, publish ? stamp : null, stamp, row.id),
       audit(db, user, row.organization_id, kind, row.id, `${kind === 'pages' ? 'page' : 'menu'}_${publish ? 'published' : 'unpublished'}`),
     ]);
-    return json(serializeContent({...row, published_json: snapshot, published_at: publish ? stamp : null, updated_at: stamp}, kind));
+    return json(serializeContent({...row, published_json: snapshot, published_at: publish ? stamp : null, updated_at: stamp}, kind, orgTheme));
   }
   fail(405, 'Метод не поддерживается.');
 }
@@ -448,13 +488,24 @@ async function tagsApi(request, db, user, route, env) {
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 const css = `:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;color:#20231e;background:#f8f8f5;font-synthesis:none}*{box-sizing:border-box}body{margin:0}main{width:min(680px,100%);padding:42px 20px 32px;margin:auto}h1{font-size:clamp(32px,8vw,54px);letter-spacing:-.055em;line-height:1.06;margin:18px 0}h2{font-size:25px;letter-spacing:-.03em;margin:34px 0 14px}p{line-height:1.65;white-space:pre-line;overflow-wrap:anywhere}.description{color:#676b62}.brand{color:#7a7e73;font-size:11px;letter-spacing:.15em;font-weight:700;text-decoration:none}.logo{width:88px;height:88px;object-fit:contain;border-radius:24px;background:white}.blocks{display:grid;gap:12px;margin-top:30px}.block{padding:20px 22px;border-radius:20px;background:white;border:1px solid #e7e8df;overflow-wrap:anywhere}.button{display:flex;justify-content:space-between;gap:12px;align-items:center;text-decoration:none;color:inherit;font-weight:650}.button:hover{border-color:var(--accent);box-shadow:0 8px 24px #00000008}.button span{color:var(--accent)}.block h2{font-size:17px;margin:0}.block p{margin-bottom:0;color:#676b62}.item{display:grid;grid-template-columns:1fr auto;gap:16px;padding:20px 0;border-bottom:1px solid #e4e6dd}.item h3{margin:0;font-size:18px}.item p{font-size:14px;margin:6px 0 0;color:#74786d}.price{font-weight:700;white-space:nowrap;font-size:17px}.photo{width:100%;max-height:240px;object-fit:cover;border-radius:16px;grid-column:1/-1}.unavailable{opacity:.6}.badge{display:block;font-size:11px;font-weight:600;margin-top:8px;color:#ad5c25}.languages{display:flex;gap:8px;margin:24px 0}.languages a{padding:9px 14px;border-radius:999px;text-decoration:none;color:#565d51;border:1px solid #dfe2d8;font-size:12px}.languages [aria-current]{background:#20231e;color:white;border-color:#20231e}footer{padding-top:40px;margin-top:36px;border-top:1px solid #e2e4da;color:#777c70;font-size:12px}footer a{color:inherit}.empty{padding:30px 0;color:#74786d}@media(prefers-color-scheme:dark){:root{color:#f0f2eb;background:#141713}.block{background:#20251e;border-color:#343d2f}.description,.item p,.block p{color:#b1b8a8}.languages a{color:#d1d7c8;border-color:#3b4633}.languages [aria-current]{background:#e0e8d7;color:#20231e}.item,footer{border-color:#35402e}}`;
 const menuCss = `[hidden]{display:none!important}.menu-search{margin:24px 0;padding:18px;border:1px solid #ddd;border-radius:18px}.menu-search label{display:block;font-size:14px}.menu-search input[type=search]{width:100%;padding:14px;margin:10px 0 16px;border:1px solid #aaa;border-radius:12px;font:inherit;background:transparent;color:inherit}.stock-filter{display:flex!important;align-items:center;gap:8px;min-height:32px}main.menu-page{width:min(1040px,100%);padding:42px 20px 32px}.menu-page>.description{max-width:720px}.menu-page .menu-category{margin-top:38px}.menu-page .menu-category>h2{margin:0 0 18px}.menu-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}.menu-item{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid #e3e5dc;border-radius:22px;background:#fff;box-shadow:0 5px 22px #20231e04}.menu-photo-frame{aspect-ratio:4/3;overflow:hidden;background:#ecece5}.menu-page .photo{display:block;width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0}.menu-item-content{display:flex;flex-direction:column;flex:1;padding:21px;min-width:0}.menu-item h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.025em;line-height:1.3;overflow-wrap:anywhere}.menu-item p{margin:9px 0 0;font-size:14px;line-height:1.65;color:#676e60}.menu-item-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:auto;padding-top:22px}.menu-item-meta .price{font-size:19px;letter-spacing:-.025em}.menu-item .badge{margin:0;padding:6px 9px;border-radius:7px;font-size:10px;line-height:1.3;color:#8d4b1d;background:#fff0df}.menu-item.unavailable{opacity:1}.menu-item.unavailable .photo{opacity:.65}.menu-item.unavailable .price{color:#73796b}@media(min-width:700px){main.menu-page{padding:56px 32px 40px}.menu-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.menu-page .menu-category{margin-top:44px}.menu-item-content{padding:23px}}@media(prefers-color-scheme:dark){.menu-item{background:#20251e;border-color:#343d2f;box-shadow:none}.menu-photo-frame{background:#282f24}.menu-item p{color:#b1b8a8}.menu-item .badge{background:#462d1c;color:#ffc994}.menu-item.unavailable .price{color:#b1b8a8}}`;
-function html(title, body, language = 'ru', accent = '#f08331', status = 200, mainClass = '') {
+// Brand theme layer. Emitted only for themed snapshots (never for the pristine
+// pre-theme look, which keeps the exact legacy bytes). Static CSS: every value is
+// a var(--brand-*) produced by cssVars() or a constant. "body " prefixes out-rank
+// the unscoped base rules, including their prefers-color-scheme:dark overrides.
+const themeLayer = `html:root{color:var(--brand-text);background:var(--brand-bg);font-family:var(--brand-font)}body .description,body .block p,body .menu-item p{color:var(--brand-muted)}body .brand,body .item p,body .empty,body footer,body .menu-item.unavailable .price{color:var(--brand-faint)}body .logo{background:var(--brand-surface)}body .block{background:var(--brand-surface);border-color:var(--brand-border);border-radius:var(--brand-radius-card)}body .item,body footer{border-color:var(--brand-border)}body .badge{color:var(--brand-accent-text)}body .languages a{color:var(--brand-muted);border-color:var(--brand-border)}body .languages [aria-current]{background:var(--brand-text);color:var(--brand-surface);border-color:var(--brand-text)}body .menu-search{border-color:var(--brand-border);border-radius:var(--brand-radius-card)}body .menu-search input[type=search]{border-color:var(--brand-faint);border-radius:var(--brand-radius-btn)}body .menu-item{background:var(--brand-surface);border-color:var(--brand-border);border-radius:var(--brand-radius-card);box-shadow:0 5px 22px #20231e04}body .menu-photo-frame{background:var(--brand-subtle)}body .menu-item .badge{color:var(--brand-accent-text);background:var(--brand-accent-soft)}body [data-add-product],body #store-cart button,body #store-checkout:not([hidden]){background:var(--brand-primary);color:var(--brand-button-text);border-radius:var(--brand-radius-btn)}body [aria-label="Корзина"]{border-color:var(--brand-accent-border);border-radius:var(--brand-radius-card)}.cover{display:block;width:100%;height:auto;aspect-ratio:2/1;object-fit:cover;margin:18px 0 6px;border-radius:var(--brand-radius-card);background:var(--brand-subtle)}body a:focus-visible,body button:focus-visible,body input:focus-visible{outline:3px solid var(--brand-focus);outline-offset:3px}body.btn-filled:not(.classic) .button,body.btn-pill .button{background:var(--brand-primary);color:var(--brand-button-text);border-color:var(--brand-primary)}body.btn-filled:not(.classic) .button span,body.btn-pill .button span,body.btn-outline .button span{color:inherit}body.btn-filled:not(.classic) .button:hover,body.btn-pill .button:hover{filter:brightness(.94)}body.btn-outline .button{background:transparent;color:var(--brand-primary);border-color:var(--brand-primary);box-shadow:inset 0 0 0 1px var(--brand-primary)}body.btn-outline [data-add-product],body.btn-outline #store-cart button,body.btn-outline #store-checkout:not([hidden]){background:transparent;color:var(--brand-primary);box-shadow:inset 0 0 0 2px var(--brand-primary)}body.btn-pill .button,body.btn-pill [data-add-product],body.btn-pill #store-cart button,body.btn-pill #store-checkout:not([hidden]){border-radius:999px}`;
+const themeDarkAuto = `@media(prefers-color-scheme:dark){html:root{color:#f0f2eb;background:#141713}body .block,body .menu-item,body .logo{background:#20251e;border-color:#343d2f;box-shadow:none}body .description,body .block p,body .menu-item p{color:#b1b8a8}body .brand,body .item p,body .empty,body footer,body .menu-item.unavailable .price{color:#9aa190}body .item,body footer,body .menu-search{border-color:#35402e}body .languages a{color:#d1d7c8;border-color:#3b4633}body .languages [aria-current]{background:#e0e8d7;color:#20231e;border-color:#e0e8d7}body .menu-photo-frame{background:#282f24}body .menu-item .badge{background:#462d1c;color:#ffc994}body.btn-outline .button,body.btn-outline [data-add-product],body.btn-outline #store-cart button,body.btn-outline #store-checkout:not([hidden]){color:inherit;border-color:currentColor;box-shadow:inset 0 0 0 2px currentColor}body a:focus-visible,body button:focus-visible,body input:focus-visible{outline-color:#f0f2eb}}`;
+const colorScheme = {light: 'light', dark: 'dark', auto: 'light dark'};
+function themeStyle(resolved) {
+  return `<style>:root{${cssVars(resolved)};color-scheme:${colorScheme[resolved.mode]}}${themeLayer}${resolved.mode === 'auto' ? themeDarkAuto : ''}</style>`;
+}
+function html(title, body, language = 'ru', accent = '#f08331', status = 200, mainClass = '', brand = null) {
+  const extra = brand ? themeStyle(brand) : '';
   return new Response(`<!doctype html><html lang="${escape(language)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="${escape(accent)}"><title>${escape(title)} · DEO TAP</title><style>${css}${menuCss}
 [data-add-product], #store-cart button {cursor:pointer;border:0;border-radius:12px;background:#f08331;color:#20180e;padding:12px 18px;font:inherit;font-weight:600;margin-top:12px;min-height:44px}
 [aria-label="Корзина"] {padding:24px;border:1px solid #d9c8b5;border-radius:20px;margin:24px 0}
 #store-checkout:not([hidden]) {display:inline-block;background:#f08331;color:#20180e;padding:14px 20px;border-radius:12px;font-weight:600;text-decoration:none}
 #store-cart p {display:flex;align-items:center;justify-content:space-between;gap:12px}
-</style></head><body style="--accent:${escape(accent)}"><main${mainClass ? ` class="${escape(mainClass)}"` : ''}>${body}<footer><a href="/">DEO TAP</a> · NFC и QR для бизнеса</footer></main>${mainClass === 'menu-page' ? menuSearchScript + storeCartScript : ''}</body></html>`, {status, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'sha256-TFHgacYuveOgtE4HGoDW/WoFSolwoFvP7hMCsAIBXEY=' 'sha256-8O4UkwZW4qH46UoczgsqL3PPnYu++MK1u0XDwvuegDo='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}});
+</style>${extra}</head><body${brand ? ` class="${escape(themeClasses(brand))}"` : ''} style="--accent:${escape(accent)}"><main${mainClass ? ` class="${escape(mainClass)}"` : ''}>${body}<footer><a href="/">DEO TAP</a> · NFC и QR для бизнеса</footer></main>${mainClass === 'menu-page' ? menuSearchScript + storeCartScript : ''}</body></html>`, {status, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'sha256-TFHgacYuveOgtE4HGoDW/WoFSolwoFvP7hMCsAIBXEY=' 'sha256-8O4UkwZW4qH46UoczgsqL3PPnYu++MK1u0XDwvuegDo='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}});
 }
 function missing() { return html('Ссылка недоступна', '<div class="brand">DEO TAP</div><h1>Ссылка недоступна</h1><p class="description">Обратитесь к владельцу NFC-метки или QR-кода.</p>', 'ru', '#f08331', 404); }
 async function publicContent(request, db, kind, slug) {
@@ -463,14 +514,17 @@ async function publicContent(request, db, kind, slug) {
   if (!row) return missing();
   if (!await organizationSubscriptionActive(db,row.organization_id,'public_access')) return subscriptionUnavailable();
   const content = parseContent(row, true);
+  // Only the frozen snapshot decides the look; the pre-theme look renders the legacy bytes.
+  const resolved = resolveTheme(content.theme, null, themeFallback(kind, content));
+  const brand = isPristine(resolved, kind === 'pages' ? PAGE_LEGACY : [MENU_DEFAULT]) ? null : resolved;
+  const cover = brand?.cover_url ? `<img class="cover" src="${escape(brand.cover_url)}" alt="" referrerpolicy="no-referrer">` : '';
   if (kind === 'pages') {
-    const colors = {orange: '#f08331', forest: '#4b7656', graphite: '#555b66'};
     const blocks = content.blocks.map(block => {
       if (block.kind === 'text') return `<section class="block"><h2>${escape(block.title)}</h2><p>${escape(block.value)}</p></section>`;
       const href = block.kind === 'phone' ? `tel:${block.value.replace(/[^+\d]/g, '')}` : block.value;
       return `<a class="block button" href="${escape(href)}"${block.kind === 'link' ? ' target="_blank" rel="noopener noreferrer"' : ''}>${escape(block.title)}<span aria-hidden="true">↗</span></a>`;
     }).join('');
-    return html(content.title, `<a class="brand" href="/">DEO TAP</a>${content.logo_url ? `<p><img class="logo" src="${escape(content.logo_url)}" alt="" referrerpolicy="no-referrer"></p>` : ''}<h1>${escape(content.title)}</h1>${content.description ? `<p class="description">${escape(content.description)}</p>` : ''}<div class="blocks">${blocks}</div>`, 'ru', colors[content.accent] || colors.orange);
+    return html(content.title, `<a class="brand" href="/">DEO TAP</a>${cover}${content.logo_url ? `<p><img class="logo" src="${escape(content.logo_url)}" alt="" referrerpolicy="no-referrer"></p>` : ''}<h1>${escape(content.title)}</h1>${content.description ? `<p class="description">${escape(content.description)}</p>` : ''}<div class="blocks">${blocks}</div>`, 'ru', resolved.primary, 200, '', brand);
   }
   if (request.method === 'GET') {
     // Analytics failure must never prevent guests from opening a menu.
@@ -484,7 +538,7 @@ async function publicContent(request, db, kind, slug) {
   if (content.kind === 'store') words[0] = language === 'en' ? 'STORE' : language === 'kg' ? 'ДҮКӨН' : 'МАГАЗИН';
   const storeCart = content.kind === 'store' ? `<section aria-label="Корзина"><h2>Корзина</h2><div id="store-cart" aria-live="polite"></div><p id="store-total"></p><a id="store-checkout" data-phone="${escape(content.order_phone)}" target="_blank" rel="noopener noreferrer" hidden>Отправить заказ в WhatsApp</a><p>Доставку и оплату согласуйте с продавцом.</p></section>` : '';
   const categories = content.categories.filter(category => category.items.length).map(category => `<section class="menu-category"><h2>${escape(localize(category, 'title'))}</h2><div class="menu-grid">${category.items.map(item => `<article class="menu-item${item.available ? '' : ' unavailable'}">${item.image_url ? `<div class="menu-photo-frame"><img class="photo" width="800" height="600" loading="lazy" decoding="async" src="${escape(item.image_url)}" alt="${escape(localize(item, 'title'))}" referrerpolicy="no-referrer"></div>` : ''}<div class="menu-item-content"><h3>${escape(localize(item, 'title'))}</h3>${localize(item, 'description') ? `<p>${escape(localize(item, 'description'))}</p>` : ''}<div class="menu-item-meta"><div class="price">${escape(priceString(item.price_cents).replace(/\.00$/, ''))} ${words[1]}</div>${item.available ? '' : `<span class="badge">${words[2]}</span>`}</div>${content.kind === 'store' && item.available ? `<button type="button" data-add-product data-title="${escape(localize(item, 'title'))}" data-cents="${item.price_cents}">В корзину</button>` : ''}</div></article>`).join('')}</div></section>`).join('');
-  return html(localize(content, 'title'), `<a class="brand" href="/">DEO TAP / ${words[0]}</a><h1>${escape(localize(content, 'title'))}</h1><p class="description">${escape(localize(content, 'description'))}</p><nav class="languages" aria-label="Язык меню">${['ru', 'kg', 'en'].map(lang => `<a href="?lang=${lang}"${lang === language ? ' aria-current="page"' : ''}>${lang.toUpperCase()}</a>`).join('')}</nav>${storeCart}${menuSearch(language)}${categories || `<p class="empty">${words[3]}</p>`}`, language === 'kg' ? 'ky' : language, '#f08331', 200, 'menu-page');
+  return html(localize(content, 'title'), `<a class="brand" href="/">DEO TAP / ${words[0]}</a>${cover}<h1>${escape(localize(content, 'title'))}</h1><p class="description">${escape(localize(content, 'description'))}</p><nav class="languages" aria-label="Язык меню">${['ru', 'kg', 'en'].map(lang => `<a href="?lang=${lang}"${lang === language ? ' aria-current="page"' : ''}>${lang.toUpperCase()}</a>`).join('')}</nav>${storeCart}${menuSearch(language)}${categories || `<p class="empty">${words[3]}</p>`}`, language === 'kg' ? 'ky' : language, resolved.primary, 200, 'menu-page', brand);
 }
 async function redirectTag(db, code) {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(code)) return missing();
@@ -736,7 +790,8 @@ async function systemAdminApi(request, db, user, route) {
       if (action === 'publish') {
         const draft = kind === 'pages' ? pageContent(parseContent(row)) : menuContent(publicMenuData(parseContent(row)));
         if (kind === 'menus' && !draft.categories.some(category => category.items.length)) fail(400,'Добавьте хотя бы одну позицию перед публикацией.');
-        snapshot = JSON.stringify(draft);
+        const orgTheme = (await organizationThemes(db, [row.organization_id])).get(row.organization_id);
+        snapshot = JSON.stringify(freezeTheme(kind, draft, orgTheme));
       }
       statement = db.prepare(`UPDATE ${kind} SET published_json=?,published_at=?,updated_at=? WHERE id=?`).bind(snapshot,snapshot ? stamp : null,stamp,key);
     }
