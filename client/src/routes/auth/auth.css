@@ -409,7 +409,7 @@
 .auth-brand-mark img { display: block; width: 42px; height: 42px; }
 .auth-unified-card .auth-code::placeholder { color: #bdab99; opacity: 1; }
 .auth-unified-card .auth-code:focus-visible {
-  outline: 3px solid #f0833133;
+  outline: 3px solid #a44200;
   outline-offset: 3px;
   border-color: #ce7c3e;
   background: #fffaf5;
@@ -434,7 +434,7 @@
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: #8a8a85;
+  color: #6c6c66;
 }
 .auth-unified-card h1 {
   font-weight: 800;
@@ -482,7 +482,7 @@
   color: #f08331;
 }
 .auth-method-status {
-  color: #8a8a85;
+  color: #6c6c66;
 }
 .auth-unified-card .auth-submit,
 .auth-unified-card .button.primary {
@@ -499,17 +499,17 @@
   color: #8a8a85;
 }
 .auth-unified-card input {
-  border: 1px solid #e6e6e2;
+  border: 1px solid #8d8d87;
   border-radius: 16px;
   background: #fff;
 }
 .auth-unified-card input:focus-visible {
-  outline: 3px solid #f0833133;
+  outline: 3px solid #a44200;
   border-color: #f08331;
 }
 .auth-unified-card .auth-code {
   background: #f4f4f2;
-  border: 1px solid #e6e6e2;
+  border: 1px solid #8d8d87;
   caret-color: #f08331;
 }
 .auth-unified-card .auth-code:focus-visible {

@@ -106,17 +106,36 @@ export function App() {
     [status, setStatus] = useState(""),
     [modal, setModal] = useState<"org" | "tag" | Tag | null>(null),
     [notice, setNotice] = useState("");
-  const [theme, setTheme] = useState(
-    () => localStorage.getItem("deo-theme") ?? "light",
-  );
+  const [theme, setTheme] = useState(() => {
+    // Storage throws when the browser blocks site data (the same case the
+    // session hint explains); the cabinet must still render.
+    try {
+      return localStorage.getItem("deo-theme") ?? "light";
+    } catch {
+      return "light";
+    }
+  });
   useEffect(() => {
     const dialog = document.querySelector<HTMLDialogElement>(".modal");
     if (modal && dialog && !dialog.open) dialog.showModal();
   }, [modal]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("deo-theme", theme);
+    try {
+      localStorage.setItem("deo-theme", theme);
+    } catch {
+      // Theme simply is not remembered when storage is unavailable.
+    }
   }, [theme]);
+  useEffect(() => {
+    if (!mobile) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobile(false);
+    };
+    document.addEventListener("keydown", close);
+    document.querySelector<HTMLButtonElement>(".sidebar .mobile-only")?.focus();
+    return () => document.removeEventListener("keydown", close);
+  }, [mobile]);
   async function load() {
     const [o, t, p, m, sub] = await Promise.all([
       api<Organization[]>("organizations"),
@@ -237,7 +256,17 @@ export function App() {
     );
   return (
     <div className="workspace">
-      <aside className={mobile ? "sidebar opened" : "sidebar"}>
+      {mobile && (
+        <div
+          className="sidebar-scrim"
+          aria-hidden="true"
+          onClick={() => setMobile(false)}
+        />
+      )}
+      <aside
+        id="cabinet-sidebar"
+        className={mobile ? "sidebar opened" : "sidebar"}
+      >
         <div className="sidebar-top">
           <Logo />
           <button
@@ -408,6 +437,8 @@ export function App() {
           <button
             className="icon-button mobile-only"
             aria-label="Открыть меню"
+            aria-expanded={mobile}
+            aria-controls="cabinet-sidebar"
             onClick={() => setMobile(true)}
           >
             <Menu />

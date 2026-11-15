@@ -262,7 +262,8 @@ async function organizationsApi(request, db, user, route) {
     }
     if (method === 'POST') {
       const count = await db.prepare('SELECT COUNT(*) AS count FROM memberships WHERE user_id=? AND role=?').bind(user.id, 'owner').first();
-      if (count.count >= (await accountSubscription(db,user.id)).limits.organizations && !isSystemAdmin(user)) fail(409, 'В пилотном кабинете доступно до 10 организаций.');
+      const maximum = (await accountSubscription(db,user.id)).limits.organizations;
+      if (count.count >= maximum && !isSystemAdmin(user)) fail(409, `По вашему тарифу доступно организаций: ${maximum}.`);
       const data = await payload(request), key = randomId(), stamp = now();
       const name = text(data.name, 'Название организации', 200, true);
       const businessType = data.business_type ?? null;
@@ -433,6 +434,8 @@ async function tagsApi(request, db, user, route, env) {
   }
   if (route.length === 2 && ['activate', 'suspend'].includes(route[1]) && method === 'POST') {
     requireRole(row, MANAGERS);
+    // Archived tags are retired hardware; only a separate admin procedure may revive them.
+    if (row.status === 'archived') fail(409, 'Метка находится в архиве.');
     const status = route[1] === 'activate' ? 'active' : 'suspended', stamp = now();
     await db.batch([
       db.prepare('UPDATE tags SET status=?,updated_at=? WHERE id=?').bind(status, stamp, row.id),

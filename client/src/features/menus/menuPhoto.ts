@@ -20,7 +20,9 @@ export async function uploadMenuPhoto(file: File, org: number): Promise<string> 
   if (blob.size > 2 * 1024 * 1024) throw new Error("Фото слишком большое после сжатия. Выберите другое.");
   const csrf = document.cookie.split("; ").find(c => c.startsWith("csrftoken="))?.split("=")[1] ?? "";
   const response = await fetch(`/api/v1/uploads?organization=${org}`, {method:"POST", credentials:"same-origin", headers:{"Content-Type":"image/jpeg","X-CSRFToken":decodeURIComponent(csrf)}, body:blob});
-  const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, data.detail || "Не удалось загрузить фото.");
+  // Proxies may answer 413/5xx with plain text; never surface a JSON parse error.
+  const data = await response.json().catch(() => null) as {url?: unknown; detail?: unknown} | null;
+  if (!response.ok) throw new ApiError(response.status, typeof data?.detail === "string" ? data.detail : response.status === 413 ? "Фото должно быть меньше 2 МБ." : "Не удалось загрузить фото. Повторите попытку.");
+  if (typeof data?.url !== "string") throw new Error("Не удалось загрузить фото. Повторите попытку.");
   return data.url;
 }

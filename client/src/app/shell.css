@@ -254,8 +254,16 @@
     left: 0;
     top: 0;
     z-index: 15;
-    width: 270px;
+    width: min(270px, 86vw);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     box-shadow: 20px 0 70px #0004;
+  }
+  .sidebar-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 14;
+    background: #14191166;
   }
   .mobile-only {
     display: grid;
