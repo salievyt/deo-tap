@@ -914,6 +914,7 @@ export function App() {
                 org={themeOrg}
                 name={orgs.find((o) => o.id === themeOrg)?.name ?? ""}
                 onClose={() => setThemeOrg(null)}
+                onDirty={setEditorDirty}
               />
             )}
             {!orgs.length && (

@@ -18,10 +18,13 @@ export function OrgThemePanel({
   org,
   name,
   onClose,
+  onDirty,
 }: {
   org: number;
   name: string;
   onClose: () => void;
+  /** Hooks into the app's unsaved-changes navigation guard. */
+  onDirty: (dirty: boolean) => void;
 }) {
   const [saved, setSaved] = useState<OrganizationTheme | null>(null),
     [draft, setDraft] = useState<Theme | null>(null),
@@ -29,6 +32,10 @@ export function OrgThemePanel({
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const dirty = !!saved && !sameTheme(saved.theme, draft);
+  useEffect(() => {
+    onDirty(dirty);
+  }, [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
   useEffect(() => {
     let current = true;
     setSaved(null);

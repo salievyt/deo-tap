@@ -390,7 +390,7 @@ export function Pages({
                 placeholder="https://example.com/logo.png"
               />
             </label>
-            {inherited.preset?.startsWith("legacy_") && (
+            {effective.preset?.startsWith("legacy_") && (
             <label>
               Цвет кнопок
               <select

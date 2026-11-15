@@ -195,7 +195,9 @@ export function cssVars(input) {
 /** Body classes from whitelisted values only. */
 export function themeClasses(input) {
   const theme = resolveTheme(input, null);
-  const classic = has(TUNING, theme.preset) && TUNING[theme.preset].classic && theme.button_style === 'filled';
+  // Classic card buttons only while the legacy colours are untouched; a custom
+  // primary/button colour makes "filled" really filled.
+  const classic = has(TUNING, theme.preset) && TUNING[theme.preset].classic && theme.button_style === 'filled' && COLOR_KEYS.every(key => theme[key] === PRESETS[theme.preset].theme[key]);
   return `btn-${theme.button_style} mode-${theme.mode}${classic ? ' classic' : ''}`;
 }
 

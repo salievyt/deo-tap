@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { handleApi } from './api.js';
-import { PRESETS, KEYS, cssVars, contrastRatio, resolveTheme, themeWarnings, validateTheme, ThemeError, isPristine, PAGE_LEGACY } from '../shared/theme.js';
+import { PRESETS, KEYS, cssVars, themeClasses, contrastRatio, resolveTheme, themeWarnings, validateTheme, ThemeError, isPristine, PAGE_LEGACY } from '../shared/theme.js';
 
 // Same explicit SQLite adapter as api.test.mjs (all drizzle migrations applied).
 class LocalD1 {
@@ -86,6 +86,10 @@ test('theme module: css variables are whitelist-only for every preset and stored
   assert.equal(resolveTheme(null, null, 'menu_classic').primary, '#f08331');
   assert.ok(isPristine(resolveTheme(null, null, 'legacy_graphite'), PAGE_LEGACY));
   assert.ok(!isPristine(resolveTheme({font: 'serif'}, null, 'legacy_graphite'), PAGE_LEGACY));
+  // Legacy card buttons survive font/radius tweaks, but a custom colour makes "filled" really filled.
+  assert.equal(themeClasses(resolveTheme({font: 'serif'}, null, 'legacy_forest')), 'btn-filled mode-auto classic');
+  assert.equal(themeClasses(resolveTheme({primary: '#123456'}, null, 'legacy_forest')), 'btn-filled mode-auto');
+  assert.equal(themeClasses(PRESETS.cafe.theme), 'btn-filled mode-auto');
 });
 
 // SHA-256 of public HTML rendered by the worker before themes existed (commit e6354ad).
@@ -283,4 +287,15 @@ test('missing organizations.theme_json column degrades to "no organization theme
   await owner.json(`/api/v1/pages/${page.id}/publish`, 'POST');
   assert.ok((await (await visitor.request(`/p/${page.slug}`)).text()).includes(`--brand-primary:${PRESETS.coffee.theme.primary}`));
   assert.equal((await owner.request('/api/v1/pages')).status, 200);
+});
+
+test('system admin publish freezes the resolved theme with the organization layer', async () => {
+  const {db, owner, visitor, org, page} = await setup();
+  await owner.json(`/api/v1/organizations/${org.id}/theme`, 'PATCH', {theme: {preset: 'coffee'}});
+  const staff = new Client(db, 'deo-owner', 'salievyt@gmail.com');
+  await staff.request('/api/v1/auth/session');
+  await staff.json(`/api/v1/admin/pages/${page.id}/publish`, 'POST');
+  const snapshot = JSON.parse(db.sqlite.prepare('SELECT published_json FROM pages WHERE id=?').get(page.id).published_json);
+  assert.deepEqual(snapshot.theme, PRESETS.coffee.theme);
+  assert.ok((await (await visitor.request(`/p/${page.slug}`)).text()).includes(`--brand-primary:${PRESETS.coffee.theme.primary}`));
 });
