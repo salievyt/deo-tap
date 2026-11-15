@@ -18,6 +18,9 @@
   --line: #e7e8e2;
   --brand: #f08331;
   --soft: #f1f2ed;
+  /* Form control borders and focus rings need 3:1 against the surface (WCAG 1.4.11). */
+  --field-line: #8d9088;
+  --focus: #a44200;
 }
 
 * {
@@ -58,7 +61,7 @@ button:active:not(:disabled) {
 }
 
 :focus-visible {
-  outline: 3px solid #a44200;
+  outline: 3px solid var(--focus, #a44200);
   outline-offset: 4px;
 }
 
@@ -110,6 +113,8 @@ a {
   --muted: #b3b7ac;
   --line: #383d33;
   --soft: #2c3028;
+  --field-line: #737869;
+  --focus: #ff9d57;
   color: var(--text);
   background: var(--bg);
 }

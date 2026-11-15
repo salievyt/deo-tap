@@ -67,6 +67,26 @@ select {
   color: #a44200;
 }
 
+[data-theme="dark"] .text-link:hover {
+  color: #ff9d57;
+}
+
+/* Touch screens: inline text actions still get a 44px target (WCAG 2.5.8). */
+@media (pointer: coarse) {
+  .text-link {
+    min-height: 44px;
+  }
+}
+
+/* iOS Safari zooms the page when a focused field is under 16px. */
+@media (max-width: 540px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 .logo {
   display: inline-flex;
   align-items: center;
@@ -143,7 +163,7 @@ label {
 input,
 select {
   height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line, var(--line));
   border-radius: 10px;
   padding: 10px 12px;
   background: var(--surface);
@@ -442,7 +462,7 @@ textarea {
   font: inherit;
   line-height: 1.6;
   resize: vertical;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line, var(--line));
   border-radius: 12px;
   background: var(--surface);
   color: var(--text);
