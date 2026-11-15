@@ -1,3 +1,25 @@
+import type {
+  PresetId,
+  Theme,
+  ThemeResolved,
+  ThemeWarning,
+} from "../../../shared/theme.js";
+export type { Theme, ThemeResolved, ThemeWarning };
+/** Brand theme fields returned with every page/menu (computed, never stored). */
+export type Themed = {
+  theme?: Theme | null;
+  organization_theme?: Theme | null;
+  theme_inherited?: ThemeResolved;
+  theme_resolved?: ThemeResolved;
+  theme_warnings?: ThemeWarning[];
+};
+export type OrganizationTheme = {
+  organization: number;
+  theme: Theme | null;
+  theme_resolved: ThemeResolved;
+  theme_warnings: ThemeWarning[];
+  suggested_preset: PresetId | null;
+};
 export type Session = {
   authenticated: boolean;
   username: string;
@@ -48,6 +70,7 @@ const fieldLabels: Record<string, string> = {
   blocks: "Блоки",
   logo_url: "Логотип",
   accent: "Цвет",
+  theme: "Оформление",
   password: "Пароль",
   email: "Email",
   username: "Email или логин",
@@ -120,7 +143,7 @@ export type PageBlock = {
   title: string;
   value: string;
 };
-export type DigitalPage = {
+export type DigitalPage = Themed & {
   id: number;
   organization: number;
   slug: string;
@@ -151,7 +174,7 @@ export type MenuCategory = {
   title_en: string;
   items: MenuItem[];
 };
-export type DigitalMenu = {
+export type DigitalMenu = Themed & {
   kind?: "menu" | "store";
   order_phone?: string;
   id: number;
