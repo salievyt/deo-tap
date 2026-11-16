@@ -1,11 +1,11 @@
 import React, { Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/index.css";
-import { App } from "./app/App";
-import { Landing } from "./routes/landing/Landing";
-import { Privacy } from "./routes/privacy/Privacy";
 
 // New surfaces load on demand so the guest page stays small on slow networks.
+const App = lazy(() => import("./app/App").then((m) => ({ default: m.App })));
+const Landing = lazy(() => import("./routes/landing/Landing").then((m) => ({ default: m.Landing })));
+const Privacy = lazy(() => import("./routes/privacy/Privacy").then((m) => ({ default: m.Privacy })));
 const Guest = lazy(() => import("./routes/guest/Guest"));
 const Staff = lazy(() => import("./routes/staff/Staff"));
 const Invite = lazy(() => import("./routes/invite/Invite"));

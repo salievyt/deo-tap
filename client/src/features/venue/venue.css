@@ -1,0 +1,63 @@
+/* Owner cabinet "Заведение" — built on DEO TAP design tokens (--ds-*). */
+.ds.venue-root { min-height: 0; background: transparent; display: grid; gap: var(--ds-s4); font-size: var(--ds-fs-md); }
+.ds.venue-dark {
+  --ds-bg: #0f1115; --ds-surface: #171a20; --ds-surface-2: #1f232b; --ds-line: #2b3039; --ds-line-strong: #6b7380;
+  --ds-text: #eef0f3; --ds-muted: #b3bac4; --ds-faint: #9aa1ab;
+  --ds-accent: #8b9bff; --ds-accent-hover: #a5b1ff; --ds-accent-soft: #232a4d; --ds-on-accent: #0f1115; --ds-focus: #a5b1ff;
+  --ds-free: #c3c9d2; --ds-free-bg: #22262e; --ds-wait: #ffc56b; --ds-wait-bg: #3a2a0f; --ds-wait-line: #6e521f;
+  --ds-serve: #6fe0b0; --ds-serve-bg: #0f3426; --ds-serve-line: #2a6b51; --ds-call: #ff9b8f; --ds-call-bg: #3d1714; --ds-call-line: #7a2e27;
+  --ds-info: #9fbaff; --ds-info-bg: #1b2847;
+}
+.venue-tabs { display: flex; gap: var(--ds-s1); overflow-x: auto; padding: var(--ds-s1); background: var(--ds-surface-2); border-radius: var(--ds-r3); scrollbar-width: thin; }
+.venue-tabs button { flex: 0 0 auto; min-height: 40px; padding: 0 var(--ds-s4); border: 0; border-radius: var(--ds-r2); background: transparent; color: var(--ds-muted); font: inherit; font-size: var(--ds-fs-sm); font-weight: 600; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.venue-tabs button[aria-selected="true"] { background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-e1); }
+.venue-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--ds-s3); }
+.venue-kpi { background: var(--ds-surface); border: 1px solid var(--ds-line); border-radius: var(--ds-r3); padding: var(--ds-s4); display: grid; gap: 2px; }
+.venue-kpi strong { font-size: var(--ds-fs-xl); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.venue-kpi span { color: var(--ds-muted); font-size: var(--ds-fs-sm); }
+.venue-kpi small { color: var(--ds-faint); font-size: var(--ds-fs-xs); }
+.venue-grid-2 { display: grid; gap: var(--ds-s4); grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.venue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ds-s2); }
+.venue-list > li { display: flex; gap: var(--ds-s3); align-items: center; justify-content: space-between; flex-wrap: wrap; padding: var(--ds-s3); border: 1px solid var(--ds-line); border-radius: var(--ds-r2); background: var(--ds-surface); }
+.venue-list > li.is-off { opacity: .7; }
+.venue-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ds-s2); counter-reset: step; }
+.venue-checklist li { display: grid; grid-template-columns: 28px 1fr auto; gap: var(--ds-s3); align-items: center; }
+.venue-checklist .mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--ds-line-strong); font-size: var(--ds-fs-xs); font-weight: 700; color: var(--ds-muted); }
+.venue-checklist li[data-done="true"] .mark { background: var(--ds-serve-bg); border-color: var(--ds-serve-line); color: var(--ds-serve); }
+.venue-zone-head { display: flex; gap: var(--ds-s2); align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.venue-icon-btn { min-width: var(--ds-touch); padding: 0 !important; }
+.venue-inline-form { display: flex; gap: var(--ds-s2); flex-wrap: wrap; align-items: end; }
+.venue-inline-form .ds-field { flex: 1 1 180px; }
+.venue-link-box { display: flex; gap: var(--ds-s2); align-items: center; padding: var(--ds-s3); background: var(--ds-surface-2); border-radius: var(--ds-r2); font-family: var(--ds-mono); font-size: var(--ds-fs-sm); word-break: break-all; }
+.venue-bars { display: grid; gap: 6px; }
+.venue-bar { display: grid; grid-template-columns: 92px 1fr 40px; gap: var(--ds-s2); align-items: center; font-size: var(--ds-fs-sm); }
+.venue-bar i { display: block; height: 12px; border-radius: var(--ds-pill); background: var(--ds-accent); min-width: 2px; }
+.venue-bar .track { background: var(--ds-surface-2); border-radius: var(--ds-pill); }
+.venue-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px var(--ds-s3); font-size: var(--ds-fs-sm); margin: 0; }
+.venue-dl dt { color: var(--ds-muted); }
+.venue-dl dd { margin: 0; }
+.venue-dialog-body { padding: var(--ds-s5); display: grid; gap: var(--ds-s4); max-height: 85dvh; overflow: auto; background: var(--ds-surface); color: var(--ds-text); }
+.venue-row-click { cursor: pointer; }
+.venue-row-click:hover td { background: var(--ds-surface-2); }
+.venue-zones-check { display: flex; flex-wrap: wrap; gap: var(--ds-s2) var(--ds-s4); }
+.venue-zones-check label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-weight: 500; }
+@media (max-width: 720px) {
+  .venue-history table thead { display: none; }
+  .venue-history table, .venue-history tbody, .venue-history tr, .venue-history td { display: block; width: 100%; }
+  .venue-history tr { border: 1px solid var(--ds-line); border-radius: var(--ds-r2); margin-bottom: var(--ds-s2); padding: var(--ds-s2); }
+  .venue-history td { border: 0; padding: 2px var(--ds-s2); }
+  .venue-history td[data-label]::before { content: attr(data-label) ": "; color: var(--ds-muted); }
+}
+/* Print sheet of table QR codes */
+.venue-print { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--ds-s4); }
+.venue-print figure { margin: 0; padding: var(--ds-s4); border: 1px dashed var(--ds-line-strong); border-radius: var(--ds-r2); text-align: center; break-inside: avoid; background: #fff; color: #111; }
+.venue-print img { width: 100%; max-width: 220px; aspect-ratio: 1; }
+.venue-print figcaption { font-weight: 700; font-size: 18px; margin-top: var(--ds-s2); }
+.venue-print small { display: block; font-size: 12px; color: #444; font-weight: 400; }
+@media print {
+  body * { visibility: hidden !important; }
+  .venue-print-root, .venue-print-root * { visibility: visible !important; }
+  .venue-print-root { position: absolute; inset: 0; padding: 12mm; background: #fff; }
+  .venue-print-root .no-print { display: none !important; }
+  .venue-print { grid-template-columns: repeat(3, 1fr); }
+}

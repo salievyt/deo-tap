@@ -1,0 +1,11 @@
+{
+  "name": "DEO TAP — официант",
+  "short_name": "DEO TAP",
+  "start_url": "/staff",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#3a4fd8",
+  "lang": "ru",
+  "icons": [{ "src": "/images/brand/deocore-logo.png", "sizes": "300x300", "type": "image/png", "purpose": "any" }]
+}

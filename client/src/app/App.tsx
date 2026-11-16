@@ -21,6 +21,9 @@ import {
   FileText,
   UtensilsCrossed,
   Palette,
+  Armchair,
+  BookOpen,
+  ConciergeBell,
 } from "lucide-react";
 import {
   api,
@@ -53,6 +56,8 @@ import { Menus } from "../features/menus/Menus";
 import { TagTarget } from "../features/tags/TagTarget";
 import { OrgThemePanel } from "../features/theme/OrgThemePanel";
 import { type DigitalPage, type DigitalMenu } from "../shared/api";
+import { Venue } from "../features/venue/Venue";
+import { consumeAfterLogin } from "../features/venue/afterLogin";
 import {
   WorkspaceSetup,
   moduleLabels,
@@ -102,7 +107,9 @@ export function App() {
         ? "admin"
         : location.pathname === "/app/subscription"
           ? "subscription"
-          : "overview",
+          : location.pathname === "/app/venue"
+            ? "venue"
+            : "overview",
     ),
     [mobile, setMobile] = useState(false),
     [search, setSearch] = useState(""),
@@ -122,6 +129,14 @@ export function App() {
     const dialog = document.querySelector<HTMLDialogElement>(".modal");
     if (modal && dialog && !dialog.open) dialog.showModal();
   }, [modal]);
+  useEffect(() => {
+    // Keep /app/venue bookmarkable without changing how other sections route.
+    const target = page === "venue" ? "/app/venue" : null;
+    if (target && location.pathname !== target)
+      history.replaceState(null, "", target);
+    else if (!target && location.pathname === "/app/venue")
+      history.replaceState(null, "", "/app");
+  }, [page]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
@@ -161,6 +176,7 @@ export function App() {
   async function acceptLogin(nextSession: Session) {
     setError("");
     rememberSession();
+    if (consumeAfterLogin()) return;
     await load();
     setSession(nextSession);
   }
@@ -172,6 +188,7 @@ export function App() {
           // The cookie round-trip worked, so no persistence warning is needed.
           if (s.auth_mode === "app") rememberSession();
           clearLoginAttempt();
+          if (consumeAfterLogin()) return;
           await load();
         } else {
           // A session that worked before is gone: say whether this browser
@@ -326,6 +343,9 @@ export function App() {
             ...(modules && showModule("store")
               ? [["stores", "Магазины", UtensilsCrossed]]
               : []),
+            ...(organization && ["owner", "admin"].includes(organization.role)
+              ? [["venue", "Заведение", Armchair]]
+              : []),
             ["organizations", "Организации", Building2],
             ["subscription", "Подписка", CalendarDays],
             ...(session.is_system_admin
@@ -366,6 +386,14 @@ export function App() {
             <strong>Всё начинается с касания</strong>
             <p>Страницы, меню и ссылки вашего бизнеса — в одном месте.</p>
           </div>
+          <a className="nav-item" href="/staff">
+            <ConciergeBell size={19} />
+            Панель официанта
+          </a>
+          <a className="nav-item" href="/wiki">
+            <BookOpen size={19} />
+            Учебный центр
+          </a>
           <button
             className="nav-item"
             onClick={() => setTheme(theme === "light" ? "dark" : "light")}
@@ -448,23 +476,25 @@ export function App() {
           </button>
           <span>
             Рабочее пространство <ChevronRight size={14} />{" "}
-            {page === "subscription"
-              ? "Подписка"
-              : page === "admin"
-                ? "Главная админка системы"
-                : page === "overview"
-                  ? "Обзор"
-                  : page === "tags"
-                    ? "NFC и QR"
-                    : page === "pages"
-                      ? "Страницы"
-                      : page === "menus"
-                        ? modules
-                          ? "Меню"
-                          : "Меню и магазины"
-                        : page === "stores"
-                          ? "Магазины"
-                          : "Организации"}
+            {page === "venue"
+              ? "Заведение"
+              : page === "subscription"
+                ? "Подписка"
+                : page === "admin"
+                  ? "Главная админка системы"
+                  : page === "overview"
+                    ? "Обзор"
+                    : page === "tags"
+                      ? "NFC и QR"
+                      : page === "pages"
+                        ? "Страницы"
+                        : page === "menus"
+                          ? modules
+                            ? "Меню"
+                            : "Меню и магазины"
+                          : page === "stores"
+                            ? "Магазины"
+                            : "Организации"}
           </span>
           <span className="connection">
             <i /> Подключено к DEO TAP
@@ -474,42 +504,47 @@ export function App() {
           <div>
             <span className="eyebrow">ВАШ БИЗНЕС НА СВЯЗИ</span>
             <h1>
-              {page === "subscription"
-                ? "Подписка"
-                : page === "admin"
-                  ? "Главная админка системы"
-                  : page === "overview"
-                    ? "Всё под контролем."
-                    : page === "tags"
-                      ? "NFC и QR"
-                      : page === "pages"
-                        ? "Цифровые страницы"
-                        : page === "menus"
-                          ? "Электронное меню"
-                          : page === "stores"
-                            ? "Интернет-магазины"
-                            : "Мои организации"}
+              {page === "venue"
+                ? "Зал и обслуживание"
+                : page === "subscription"
+                  ? "Подписка"
+                  : page === "admin"
+                    ? "Главная админка системы"
+                    : page === "overview"
+                      ? "Всё под контролем."
+                      : page === "tags"
+                        ? "NFC и QR"
+                        : page === "pages"
+                          ? "Цифровые страницы"
+                          : page === "menus"
+                            ? "Электронное меню"
+                            : page === "stores"
+                              ? "Интернет-магазины"
+                              : "Мои организации"}
             </h1>
             <p>
-              {page === "subscription"
-                ? "Ваш тариф, срок действия и продление доступа."
-                : page === "admin"
-                  ? "Пользователи, организации и публикации всей платформы."
-                  : page === "overview"
-                    ? "Метки, ссылки и ваше рабочее пространство."
-                    : page === "tags"
-                      ? "Одна постоянная ссылка. Назначение выбираете вы."
-                      : page === "pages"
-                        ? "Страница вашего бизнеса — всё важное для гостей."
-                        : page === "menus"
-                          ? "Любимые блюда гостей — на расстоянии одного касания."
-                          : page === "stores"
-                            ? "Витрина товаров с заказами в WhatsApp."
-                            : "Отдельное пространство для каждого бизнеса."}
+              {page === "venue"
+                ? "Зоны, столы, сотрудники, вызовы гостей и счета."
+                : page === "subscription"
+                  ? "Ваш тариф, срок действия и продление доступа."
+                  : page === "admin"
+                    ? "Пользователи, организации и публикации всей платформы."
+                    : page === "overview"
+                      ? "Метки, ссылки и ваше рабочее пространство."
+                      : page === "tags"
+                        ? "Одна постоянная ссылка. Назначение выбираете вы."
+                        : page === "pages"
+                          ? "Страница вашего бизнеса — всё важное для гостей."
+                          : page === "menus"
+                            ? "Любимые блюда гостей — на расстоянии одного касания."
+                            : page === "stores"
+                              ? "Витрина товаров с заказами в WhatsApp."
+                              : "Отдельное пространство для каждого бизнеса."}
             </p>
           </div>
           {page !== "subscription" &&
             page !== "admin" &&
+            page !== "venue" &&
             page !== "pages" &&
             page !== "menus" &&
             page !== "stores" &&
@@ -583,6 +618,30 @@ export function App() {
               </button>
             </div>
           )}
+        {page === "venue" &&
+          (organization && ["owner", "admin"].includes(organization.role) ? (
+            <Venue
+              key={organization.id}
+              org={organization.id}
+              orgName={organization.name}
+              dark={theme === "dark"}
+              onOpenMenus={() => setPage("menus")}
+            />
+          ) : (
+            <section className="cell empty">
+              <Armchair size={36} />
+              <h2>
+                {organization
+                  ? "Раздел «Заведение» доступен владельцу и администратору"
+                  : "Сначала создайте организацию"}
+              </h2>
+              {!organization && (
+                <button className="button dark" onClick={() => setModal("org")}>
+                  Создать организацию
+                </button>
+              )}
+            </section>
+          ))}
         {page === "subscription" && (
           <SubscriptionView subscription={subscription} onRefresh={load} />
         )}
