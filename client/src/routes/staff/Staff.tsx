@@ -127,7 +127,7 @@ export default function Staff() {
             Попросите у владельца ссылку-приглашение и откройте её, войдя в этот
             аккаунт ({session.username}).
           </p>
-          <a className="ds-btn" href="/wiki/staff-invite">
+          <a className="ds-btn" href="/wiki/staff-accept">
             Как принять приглашение
           </a>
         </div>

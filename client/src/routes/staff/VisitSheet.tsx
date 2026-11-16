@@ -627,7 +627,7 @@ function MenuPicker({
     return (
       <p className="ds-empty">
         К заведению не привязано опубликованное меню. Владелец выбирает его в
-        кабинете: «Заведение» → «Настройки».
+        кабинете: «Заведение» → «Меню».
       </p>
     );
   const item = pick ? menu.categories[pick.c]?.items[pick.i] : null;
