@@ -92,12 +92,14 @@ async function maintain(db, env, org, settings) {
       WHERE organization_id=? AND status='sent' AND notified_at<? AND notify_count<? AND ${gate}`).bind(stamp, iso(nowMs - settings.call_escalate_sec * 1000), stamp, org, iso(nowMs - settings.call_renotify_sec * 1000), settings.call_max_notify, org, stamp),
     db.prepare(`INSERT INTO venue_events (organization_id,visit_id,kind,actor_id,data_json,created_at) SELECT organization_id,visit_id,CASE WHEN escalated_at=? THEN 'call_escalated' ELSE 'call_renotified' END,NULL,json_object('call_id',id,'notify_count',notify_count),? FROM venue_calls WHERE organization_id=? AND notified_at=? AND status='sent' AND notify_count>1`).bind(stamp, stamp, org, stamp),
     db.prepare(`UPDATE venue_state SET version=version+1 WHERE organization_id=? AND maintained_at=? AND (EXISTS(SELECT 1 FROM venue_visits WHERE organization_id=? AND closed_at=? AND close_reason='timeout') OR EXISTS(SELECT 1 FROM venue_calls WHERE organization_id=? AND notified_at=? AND status='sent' AND notify_count>1))`).bind(org, stamp, org, stamp, org, stamp),
+    // Guest device tokens of long-finished visits are no longer needed.
+    db.prepare(`DELETE FROM venue_guest_tokens WHERE visit_id IN (SELECT id FROM venue_visits WHERE organization_id=? AND closed_at IS NOT NULL AND closed_at<?) AND ${gate}`).bind(org, iso(nowMs - 86400000), org, stamp),
     db.prepare('SELECT version FROM venue_state WHERE organization_id=?').bind(org),
     db.prepare(`SELECT c.id,c.visit_id,c.escalated_at,c.notify_count,v.zone_id,v.waiter_id,t.name AS table_name,ct.name AS type_name FROM venue_calls c JOIN venue_visits v ON v.id=c.visit_id JOIN venue_tables t ON t.id=v.table_id JOIN venue_call_types ct ON ct.id=c.call_type_id
       WHERE c.organization_id=? AND c.notified_at=? AND c.status='sent' AND c.notify_count>1 AND ${gate}`).bind(org, stamp, org, stamp),
   ]);
-  const version = rows(result[6])[0]?.version ?? 0;
-  const repeated = rows(result[7]);
+  const version = rows(result[7])[0]?.version ?? 0;
+  const repeated = rows(result[8]);
   for (const call of repeated) {
     await notify(env, db, org, {zoneId: call.zone_id, waiterId: call.waiter_id, escalate: call.escalated_at === stamp || !!call.escalated_at},
       {title: call.escalated_at ? `Долгое ожидание: ${call.table_name}` : `Напоминание: ${call.table_name}`, body: `${call.type_name}. Вызов ещё не принят.`, tag: `call-${call.id}`, kind: 'call'});
@@ -496,12 +498,15 @@ async function shiftApi(request, env, h, a, route, method) {
       statements.push(...releaseStatements(db, a, stamp, 'waiter_id=?', [a.user]));
     } else throw new h.HttpError(409, `У вас ${mine.length} активных столов. Передайте их другому сотруднику или верните в очередь.`, {}, {code: 'active_visits', count: mine.length});
   }
+  // The shift ends only if no table is still held at commit time: a claim that
+  // lands between the check above and this batch makes the end fail instead.
   statements.push(
-    db.prepare("UPDATE venue_shifts SET ended_at=?,end_reason='manual' WHERE organization_id=? AND user_id=? AND ended_at IS NULL").bind(stamp, a.org, a.user),
+    db.prepare("UPDATE venue_shifts SET ended_at=?,end_reason='manual' WHERE organization_id=? AND user_id=? AND ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM venue_visits WHERE organization_id=? AND waiter_id=? AND status='serving')").bind(stamp, a.org, a.user, a.org, a.user),
     eventIfChanged(db, a.org, null, 'shift_ended', a.user, {mode: data.mode ?? null, to: data.to ?? null, visits: mine.length}, stamp),
     bump(db, a.org, stamp),
   );
-  await db.batch(statements);
+  const ended = await db.batch(statements);
+  if (!ended[statements.length - 3].meta.changes && await shiftOpen(db, a.org, a.user)) throw new h.HttpError(409, 'Пока вы завершали смену, за вами закрепили стол. Передайте его или верните в очередь.', {}, {code: 'active_visits', count: 1});
   if (mine.length && data.mode === 'transfer') await notify(env, db, a.org, {only: [data.to]}, {title: `Вам переданы столы: ${mine.length}`, body: 'Коллега завершил смену.', tag: 'transfer', kind: 'visit'});
   if (mine.length && data.mode === 'release') for (const zone of new Set(mine.map(v => v.zone_id))) await notify(env, db, a.org, {zoneId: zone}, {title: 'Столы вернулись в очередь', body: 'Коллега завершил смену.', tag: `zone-${zone}`, kind: 'visit'});
   return h.json({on_shift: false, moved: mine.length});

@@ -3,10 +3,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 export class TestD1 {
-  constructor(path = ':memory:') {
+  constructor(path = ':memory:', {migrate = true} = {}) {
     this.sqlite = new DatabaseSync(path);
     this.sqlite.exec('PRAGMA foreign_keys=ON;');
-    for (const m of readdirSync(new URL('../drizzle/', import.meta.url)).filter(n => n.endsWith('.sql')).sort()) this.sqlite.exec(readFileSync(new URL(`../drizzle/${m}`, import.meta.url), 'utf8'));
+    if (migrate) for (const m of readdirSync(new URL('../drizzle/', import.meta.url)).filter(n => n.endsWith('.sql')).sort()) this.sqlite.exec(readFileSync(new URL(`../drizzle/${m}`, import.meta.url), 'utf8'));
   }
   exec(sql, values) {
     const st = this.sqlite.prepare(sql);
