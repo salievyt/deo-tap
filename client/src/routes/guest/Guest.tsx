@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Brand } from "../../shared/Brand";
 import { Minus, Plus, RotateCcw, Search, WifiOff } from "lucide-react";
 import {
   VENUE_POLL,
@@ -189,7 +190,7 @@ export default function Guest({ token }: { token: string | null }) {
     <main id="main" className="ds ds-auto guest">
       <div className="guest-wrap">
         <header className="guest-head">
-          <p className="ds-small ds-muted">{state.organization.name}</p>
+          <p className="ds-eyebrow">{state.organization.name}</p>
           <h1>{state.table.name}</h1>
         </header>
         {offline ? (
@@ -266,7 +267,8 @@ export default function Guest({ token }: { token: string | null }) {
           </>
         )}
         <footer className="guest-foot ds-xs ds-muted">
-          DEO TAP · сервис вызова персонала. Оплата производится в заведении.
+          <Brand />
+          <span>Сервис вызова персонала. Оплата производится в заведении.</span>
         </footer>
       </div>
     </main>

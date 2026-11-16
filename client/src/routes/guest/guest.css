@@ -26,8 +26,10 @@
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  background: var(--ds-surface-2);
-  border-radius: var(--ds-r2);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-pill);
+  box-shadow: var(--ds-e1);
   position: sticky;
   top: 0;
   z-index: 2;
@@ -35,7 +37,7 @@
 .guest .guest-tabs button {
   min-height: var(--ds-touch);
   border: 0;
-  border-radius: var(--ds-r1);
+  border-radius: var(--ds-pill);
   background: transparent;
   color: var(--ds-muted);
   font: inherit;
@@ -44,9 +46,8 @@
   cursor: pointer;
 }
 .guest .guest-tabs button[aria-current="page"] {
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  box-shadow: var(--ds-e1);
+  background: var(--ds-accent);
+  color: var(--ds-on-accent);
 }
 .guest .guest-call {
   justify-content: flex-start;
@@ -56,7 +57,8 @@
 .guest .guest-active {
   display: grid;
   gap: var(--ds-s2);
-  border-color: var(--ds-accent);
+  border-color: var(--ds-brand);
+  box-shadow: 0 0 0 3px var(--ds-brand-soft);
 }
 .guest .guest-active .ds-btn {
   justify-self: start;
@@ -140,6 +142,9 @@
   white-space: nowrap;
 }
 .guest .guest-foot {
+  display: grid;
+  justify-items: center;
+  gap: var(--ds-s2);
   text-align: center;
-  padding-top: var(--ds-s4);
+  padding-top: var(--ds-s5);
 }

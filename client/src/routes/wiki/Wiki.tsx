@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Brand } from "../../shared/Brand";
 import { ArrowLeft, ArrowRight, BookOpen, Link2, Search } from "lucide-react";
 import { articles, bySlug } from "./content";
 import { categories, type Article, type Block } from "./types";
@@ -320,9 +321,12 @@ export default function Wiki({ slug: initial }: { slug: string | null }) {
   return (
     <div className="ds ds-auto wiki">
       <header className="wiki-top">
-        <a className="wiki-brand" href="/wiki" onClick={(e) => { e.preventDefault(); go("/wiki"); }}>
-          <BookOpen size={20} aria-hidden="true" /> <span>DEO TAP · Учебный центр</span>
-        </a>
+        <span className="wiki-brand-row">
+          <Brand />
+          <a className="wiki-brand" href="/wiki" onClick={(e) => { e.preventDefault(); go("/wiki"); }}>
+            <BookOpen size={18} aria-hidden="true" /> <span>Учебный центр</span>
+          </a>
+        </span>
         <form className="wiki-search" role="search" onSubmit={(e) => e.preventDefault()}>
           <label htmlFor="wiki-q" className="ds-sr">Поиск по учебному центру</label>
           <Search size={16} aria-hidden="true" />

@@ -28,6 +28,10 @@
   position: sticky;
   top: 0;
   height: 100dvh;
+  /* Short screens: scroll inside the panel instead of spilling past it. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .sidebar-top {

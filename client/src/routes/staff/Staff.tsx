@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Brand } from "../../shared/Brand";
 import {
   Bell,
   BellOff,
@@ -301,6 +302,9 @@ function StaffPanel({
   return (
     <main id="main" className="ds ds-auto staff">
       <header className="staff-top">
+        <div className="staff-brand-row">
+          <Brand href="/staff" suffix="Панель официанта" />
+        </div>
         <div className="staff-top-row">
           <div className="staff-title">
             {workspaces.length > 1 ? (

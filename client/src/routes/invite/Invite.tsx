@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Brand } from "../../shared/Brand";
 import { CheckCircle2 } from "lucide-react";
 import {
   VenueError,
@@ -105,7 +106,8 @@ export default function Invite({ token }: { token: string | null }) {
           </>
         ) : (
           <>
-            <p className="ds-small ds-muted">Приглашение в DEO TAP</p>
+            <Brand />
+            <p className="ds-eyebrow">Приглашение в команду</p>
             <h1>{preview.organization_name}</h1>
             <p>
               Роль: <strong>{roleLabels[preview.role]}</strong>

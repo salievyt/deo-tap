@@ -1,20 +1,22 @@
 /* Owner cabinet "Заведение" — built on DEO TAP design tokens (--ds-*). */
 .ds.venue-root { min-height: 0; background: transparent; display: grid; gap: var(--ds-s4); font-size: var(--ds-fs-md); }
 .ds.venue-dark {
-  --ds-bg: #0f1115; --ds-surface: #171a20; --ds-surface-2: #1f232b; --ds-line: #2b3039; --ds-line-strong: #6b7380;
-  --ds-text: #eef0f3; --ds-muted: #b3bac4; --ds-faint: #9aa1ab;
-  --ds-accent: #8b9bff; --ds-accent-hover: #a5b1ff; --ds-accent-soft: #232a4d; --ds-on-accent: #0f1115; --ds-focus: #a5b1ff;
-  --ds-free: #c3c9d2; --ds-free-bg: #22262e; --ds-wait: #ffc56b; --ds-wait-bg: #3a2a0f; --ds-wait-line: #6e521f;
-  --ds-serve: #6fe0b0; --ds-serve-bg: #0f3426; --ds-serve-line: #2a6b51; --ds-call: #ff9b8f; --ds-call-bg: #3d1714; --ds-call-line: #7a2e27;
-  --ds-info: #9fbaff; --ds-info-bg: #1b2847;
+  --ds-bg: #151714; --ds-surface: #20231e; --ds-surface-2: #2c3028; --ds-line: #383d33; --ds-line-strong: #737869;
+  --ds-text: #f2f3ed; --ds-muted: #b3b7ac; --ds-faint: #a1a69a;
+  --ds-brand: #ff9d57; --ds-brand-ink: #ffb27a; --ds-brand-soft: #3a2616;
+  --ds-accent: #f2f3ed; --ds-accent-hover: #ffffff; --ds-accent-soft: #3a2616; --ds-on-accent: #151714; --ds-link: #ffb27a; --ds-focus: #ff9d57;
+  --ds-free: #c9cdc0; --ds-free-bg: #2c3028; --ds-wait: #ffc08f; --ds-wait-bg: #3a2616; --ds-wait-line: #6e4524;
+  --ds-serve: #9fdc9c; --ds-serve-bg: #1f3320; --ds-serve-line: #3c6a3c; --ds-call: #ff9b8f; --ds-call-bg: #3d1714; --ds-call-line: #7a2e27;
+  --ds-info: #d6d9cf; --ds-info-bg: #2c3028;
 }
-.venue-tabs { display: flex; gap: var(--ds-s1); overflow-x: auto; padding: var(--ds-s1); background: var(--ds-surface-2); border-radius: var(--ds-r3); scrollbar-width: thin; }
-.venue-tabs button { flex: 0 0 auto; min-height: 40px; padding: 0 var(--ds-s4); border: 0; border-radius: var(--ds-r2); background: transparent; color: var(--ds-muted); font: inherit; font-size: var(--ds-fs-sm); font-weight: 600; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
-.venue-tabs button[aria-selected="true"] { background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-e1); }
-.venue-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--ds-s3); }
+.venue-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px; background: var(--ds-surface); border: 1px solid var(--ds-line); border-radius: var(--ds-pill); scrollbar-width: none; box-shadow: var(--ds-e1); }
+.venue-tabs button { flex: 0 0 auto; min-height: 40px; padding: 0 var(--ds-s4); border: 0; border-radius: var(--ds-pill); background: transparent; color: var(--ds-muted); font: inherit; font-size: var(--ds-fs-sm); font-weight: 600; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.venue-tabs button:hover { color: var(--ds-text); background: var(--ds-surface-2); }
+.venue-tabs button[aria-selected="true"], .venue-tabs button[aria-checked="true"] { background: var(--ds-accent); color: var(--ds-on-accent); }
+.venue-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--ds-s3); }
 .venue-kpi { background: var(--ds-surface); border: 1px solid var(--ds-line); border-radius: var(--ds-r3); padding: var(--ds-s4); display: grid; gap: 2px; }
-.venue-kpi strong { font-size: var(--ds-fs-xl); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.venue-kpi span { color: var(--ds-muted); font-size: var(--ds-fs-sm); }
+.venue-kpi strong { overflow-wrap: anywhere; font-size: clamp(24px, 2.6vw, 34px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 800; font-variant-numeric: tabular-nums; }
+.venue-kpi span { color: var(--ds-faint); font-family: var(--ds-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 .venue-kpi small { color: var(--ds-faint); font-size: var(--ds-fs-xs); }
 .venue-grid-2 { display: grid; gap: var(--ds-s4); grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .venue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ds-s2); }
@@ -31,7 +33,7 @@
 .venue-link-box { display: flex; gap: var(--ds-s2); align-items: center; padding: var(--ds-s3); background: var(--ds-surface-2); border-radius: var(--ds-r2); font-family: var(--ds-mono); font-size: var(--ds-fs-sm); word-break: break-all; }
 .venue-bars { display: grid; gap: 6px; }
 .venue-bar { display: grid; grid-template-columns: 92px 1fr 40px; gap: var(--ds-s2); align-items: center; font-size: var(--ds-fs-sm); }
-.venue-bar i { display: block; height: 12px; border-radius: var(--ds-pill); background: var(--ds-accent); min-width: 2px; }
+.venue-bar i { display: block; height: 12px; border-radius: var(--ds-pill); background: var(--ds-brand); min-width: 2px; }
 .venue-bar .track { background: var(--ds-surface-2); border-radius: var(--ds-pill); }
 .venue-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px var(--ds-s3); font-size: var(--ds-fs-sm); margin: 0; }
 .venue-dl dt { color: var(--ds-muted); }
