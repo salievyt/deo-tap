@@ -26,4 +26,8 @@ await mkdir(resolve(root,'dist/server'), {recursive:true});
 await mkdir(resolve(root,'dist/.openai'), {recursive:true});
 await build({entryPoints:[resolve(root,'worker/index.js')], outfile:resolve(root,'dist/server/index.js'), bundle:true, format:'esm', platform:'browser', target:'es2022', minify:true, define:{__STATIC_ASSETS__:JSON.stringify(assets)}});
 await copyFile(resolve(root,'.openai/hosting.json'),resolve(root,'dist/.openai/hosting.json'));
+// Sites applies these on publish; the storage bridge itself never runs DDL.
+await mkdir(resolve(root,'dist/.openai/drizzle/meta'), {recursive:true});
+for (const name of await readdir(resolve(root,'drizzle'))) if (name.endsWith('.sql')) await copyFile(resolve(root,'drizzle',name),resolve(root,'dist/.openai/drizzle',name));
+for (const name of await readdir(resolve(root,'drizzle/meta'))) await copyFile(resolve(root,'drizzle/meta',name),resolve(root,'dist/.openai/drizzle/meta',name));
 console.log(`Built Worker with ${Object.keys(assets).length} embedded assets`);
