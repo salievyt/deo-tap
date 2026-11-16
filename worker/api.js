@@ -6,6 +6,8 @@ import { PLANS, DAY, subscriptionData, accountSubscription, ensureSubscription, 
 import { isSystemAdmin, SYSTEM_OWNER_EMAIL } from './system-access.js';
 import qrcode from 'qrcode-generator';
 import { appIdentity, appSessionData, handleAppAuth, renewAppSession } from './auth.js';
+import { venueApi, guestApi } from './venue.js';
+import { VENUE_LIMITS } from '../shared/venue-config.js';
 
 // This module runs behind Sites dispatch, which owns and overwrites oai-authenticated-*.
 // No query/body/local-storage identity is accepted. The Django source remains independent.
@@ -19,7 +21,7 @@ const MAX_RESOURCES = 50;
 const now = () => new Date().toISOString();
 const enc = new TextEncoder();
 class HttpError extends Error {
-  constructor(status, detail, headers = {}) { super(detail); this.status = status; this.headers = headers; }
+  constructor(status, detail, headers = {}, extra = {}) { super(detail); this.status = status; this.headers = headers; this.extra = extra; }
 }
 const fail = (status, detail) => { throw new HttpError(status, detail); };
 function json(data, status = 200, headers = {}) {
@@ -630,9 +632,24 @@ export async function handleApi(request, env) {
       return json({detail: 'Выберите подключённый способ входа. Вход по паролю на опубликованном сайте не поддерживается.', auth_mode: 'chatgpt', sign_in_url: '/signin-with-chatgpt?return_to=%2Fapp', sign_out_url: '/signout-with-chatgpt?return_to=%2F'}, 409);
     }
     if (route.join('/') === 'plans' && ['GET','HEAD'].includes(request.method)) return json({plans:await getPlans(db)});
+    if (route[0] === 'guest') {
+      const result = await guestApi(request, env, route.slice(1), venueHelpers);
+      return request.method === 'HEAD' ? new Response(null, result) : result;
+    }
     if (!user) fail(401, 'Войдите, чтобы открыть кабинет.');
     if (!['GET', 'HEAD', 'POST', 'PATCH', 'OPTIONS'].includes(request.method)) fail(405, 'Метод не поддерживается.');
     if (request.method === 'OPTIONS') return json({}, 200, {'Allow': 'GET, POST, PATCH, HEAD, OPTIONS'});
+    if (route[0] === 'venue') {
+      // Staff work is gated by the venue owner's subscription inside venueApi,
+      // not by the caller's own plan, so a waiter account never needs a plan.
+      if (!['GET', 'HEAD'].includes(request.method)) {
+        csrf(request);
+        await limit(db, request, user, 'venue-write', VENUE_LIMITS.staff_writes_per_hour);
+        await ensureUser(db, user);
+      }
+      const result = await venueApi(request, env, user, route.slice(1), venueHelpers);
+      return request.method === 'HEAD' ? new Response(null, result) : result;
+    }
     if (!['GET', 'HEAD'].includes(request.method)) {
       csrf(request);
       await limit(db, request, user);
@@ -657,11 +674,13 @@ export async function handleApi(request, env) {
     else fail(404, 'Маршрут не найден.');
     return request.method === 'HEAD' ? new Response(null, result) : result;
   } catch (error) {
-    if (error instanceof HttpError) return json({detail: error.message}, error.status, error.headers);
+    if (error instanceof HttpError) return json({...error.extra, detail: error.message}, error.status, error.headers);
     console.error('DEO TAP request failed', error?.name || 'Error');
     return json({detail: 'Сервис временно недоступен. Повторите позже.'}, 503);
   }
 }
+
+const venueHelpers = {json, fail, HttpError, payload, text, id, randomCode, randomId, now, limit, cookie, organizationSubscriptionActive, qrResponse, publicBase, publicMenuData};
 
 async function uploadPhoto(request, env, user) {
   const org = new URL(request.url).searchParams.get('organization');

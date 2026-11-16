@@ -2,7 +2,7 @@
 // This endpoint never accepts browser cookies or a caller-selected identity.
 const prefix = '/_platform/storage';
 const encoder = new TextEncoder();
-const configKeys = ['AUTH_SECRET','AUTH_ORIGIN','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','TELEGRAM_CLIENT_ID','TELEGRAM_CLIENT_SECRET','RESEND_API_KEY','MAIL_FROM','DEO_SERVICE_API_KEY','PUBLIC_BASE_URL','PUBLIC_DEMO_MENU_SLUG','PUBLIC_DEMO_PAGE_SLUG'];
+const configKeys = ['AUTH_SECRET','AUTH_ORIGIN','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','TELEGRAM_CLIENT_ID','TELEGRAM_CLIENT_SECRET','RESEND_API_KEY','MAIL_FROM','DEO_SERVICE_API_KEY','PUBLIC_BASE_URL','PUBLIC_DEMO_MENU_SLUG','PUBLIC_DEMO_PAGE_SLUG','VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','VAPID_SUBJECT'];
 const reply = (body, status=200) => Response.json(body,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 async function authorized(request, secret) {
   const token=request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];

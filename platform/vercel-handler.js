@@ -1,6 +1,8 @@
 import {handleApi} from '../worker/api.js';
 import {createStorageClient} from './storage-client.js';
 let configured;
+// Web Push keys may live in Vercel env (server-only); they are never sent to the client except the public key.
+function vapidEnv(){return Object.fromEntries(['VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','VAPID_SUBJECT'].filter(k=>typeof process.env[k]==='string'&&process.env[k]).map(k=>[k,process.env[k]]));}
 export function clearRuntimeCache(){configured=undefined;}
 async function environment() {
   if(!configured){
@@ -26,7 +28,7 @@ export async function fetchVercel(request, suppliedEnv) {
   if(ip)headers.set('cf-connecting-ip',ip.split(',')[0].trim());
   const safeRequest=new Request(request,{headers});
   try {
-    const env=suppliedEnv||await environment();
+    const env=suppliedEnv||{...await environment(),...vapidEnv()};
     if(['/signin-with-chatgpt','/signout-with-chatgpt'].includes(path)){
       const origin=process.env.DEO_STORAGE_ORIGIN;
       if(!origin)return new Response('Вход через ChatGPT временно недоступен',{status:503});

@@ -22,7 +22,7 @@ assert.equal(
   `${pathToFileURL(workerPath)} must export default.fetch`,
 );
 
-for (const path of ["/", "/app", "/app/admin", "/app/subscription", "/privacy"]) {
+for (const path of ["/", "/app", "/app/admin", "/app/subscription", "/privacy", "/staff", "/wiki", "/wiki/start", "/g/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "/invite/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]) {
   for (const method of ["GET", "HEAD"]) {
     const response = await workerModule.default.fetch(
       new Request(`https://tap.deo-core.codes${path}`, { method }),
