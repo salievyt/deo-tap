@@ -35,7 +35,7 @@ export default function Invite({ token }: { token: string | null }) {
         setAuth(s.authenticated);
         if (s.authenticated)
           setPreview(
-            await venueFetch<InvitationPreview>(`venue/invitations/${token}`),
+            await venueFetch<InvitationPreview>("venue/invitations/preview", { method: "POST", body: { token } }),
           );
       })
       .catch((e: Error) =>

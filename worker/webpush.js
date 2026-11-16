@@ -30,13 +30,16 @@ export function vapidConfig(env) {
   if (typeof subject !== 'string' || !/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(subject)) return null;
   return {publicKey, privateKey, subject};
 }
+// Only real browser push services may be contacted (prevents SSRF via a forged endpoint).
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[a-z0-9-]+\.push\.services\.mozilla\.com$/, /^[a-z0-9.-]+\.notify\.windows\.com$/, /^web\.push\.apple\.com$/, /^[a-z0-9-]+\.push\.apple\.com$/];
+export function pushHost(hostname) { return PUSH_HOSTS.some(pattern => pattern.test(hostname)); }
 export function validSubscription(value) {
   if (!value || typeof value !== 'object') return null;
   const {endpoint, keys} = value;
   if (typeof endpoint !== 'string' || endpoint.length > 1024) return null;
   let url;
   try { url = new URL(endpoint); } catch { return null; }
-  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || !pushHost(url.hostname)) return null;
   try {
     if (b64urlDecode(keys?.p256dh).length !== 65 || b64urlDecode(keys?.auth).length !== 16) return null;
   } catch { return null; }

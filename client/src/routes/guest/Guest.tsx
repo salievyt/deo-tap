@@ -75,7 +75,8 @@ export default function Guest({ token }: { token: string | null }) {
       } else {
         const g = guestsRef.current;
         next = await venueFetch<GuestState>(
-          `${base}/state${g ? `?guests=${g}` : ""}`,
+          // visible=1 marks real presence; a hidden tab does not keep a false scan alive.
+          `${base}/state?visible=${document.visibilityState === "visible" ? 1 : 0}${g ? `&guests=${g}` : ""}`,
           { guest: true },
         );
       }

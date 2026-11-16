@@ -30,7 +30,7 @@ async function uaSubscription() {
   const pair = await crypto.subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
   const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const auth = crypto.getRandomValues(new Uint8Array(16));
-  return {pair, pub, auth, sub: {endpoint: 'https://push.example.net/send/abc', p256dh: b64urlEncode(pub), auth: b64urlEncode(auth)}};
+  return {pair, pub, auth, sub: {endpoint: 'https://fcm.googleapis.com/send/abc', p256dh: b64urlEncode(pub), auth: b64urlEncode(auth)}};
 }
 async function vapidKeys() {
   const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
@@ -72,7 +72,7 @@ test('sendPush: headers, VAPID JWT signature and status mapping', async () => {
   assert.ok(match);
   assert.equal(match[4], vapid.config.publicKey);
   const claims = JSON.parse(dec.decode(b64urlDecode(match[2])));
-  assert.equal(claims.aud, 'https://push.example.net');
+  assert.equal(claims.aud, 'https://fcm.googleapis.com');
   assert.equal(claims.sub, 'mailto:ops@example.net');
   assert.ok(claims.exp > Date.now() / 1000 && claims.exp <= Date.now() / 1000 + 24 * 3600);
   assert.equal(JSON.parse(dec.decode(b64urlDecode(match[1]))).alg, 'ES256');
@@ -92,8 +92,17 @@ test('VAPID config and subscription validation reject malformed input', async ()
   assert.equal(vapidConfig({VAPID_PUBLIC_KEY: vapid.config.publicKey, VAPID_PRIVATE_KEY: vapid.config.privateKey, VAPID_SUBJECT: 'ops'}), null);
   const ua = await uaSubscription();
   assert.ok(validSubscription({endpoint: ua.sub.endpoint, keys: {p256dh: ua.sub.p256dh, auth: ua.sub.auth}}));
-  assert.equal(validSubscription({endpoint: 'http://push.example.net/x', keys: {p256dh: ua.sub.p256dh, auth: ua.sub.auth}}), null);
+  assert.equal(validSubscription({endpoint: 'http://fcm.googleapis.com/x', keys: {p256dh: ua.sub.p256dh, auth: ua.sub.auth}}), null);
   assert.equal(validSubscription({endpoint: ua.sub.endpoint, keys: {p256dh: 'AAAA', auth: ua.sub.auth}}), null);
-  assert.equal(validSubscription({endpoint: 'https://user:pw@push.example.net/x', keys: {p256dh: ua.sub.p256dh, auth: ua.sub.auth}}), null);
+  assert.equal(validSubscription({endpoint: 'https://user:pw@fcm.googleapis.com/x', keys: {p256dh: ua.sub.p256dh, auth: ua.sub.auth}}), null);
   assert.equal(validSubscription(null), null);
+});
+
+test('push endpoints are limited to browser push services (no SSRF)', async () => {
+  const ua = await uaSubscription();
+  const keys = {p256dh: ua.sub.p256dh, auth: ua.sub.auth};
+  for (const endpoint of ['https://10.0.0.5/x', 'https://localhost/x', 'https://example.net/x', 'https://fcm.googleapis.com:8443/x', 'https://fcm.googleapis.com.evil.example/x'])
+    assert.equal(validSubscription({endpoint, keys}), null, endpoint);
+  for (const endpoint of ['https://fcm.googleapis.com/fcm/send/a', 'https://updates.push.services.mozilla.com/wpush/v2/a', 'https://web.push.apple.com/a'])
+    assert.ok(validSubscription({endpoint, keys}), endpoint);
 });

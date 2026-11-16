@@ -5,7 +5,7 @@ self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
   const title = typeof data.title === "string" ? data.title : "DEO TAP";
-  const url = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/staff";
+  const url = typeof data.url === "string" && /^\/(?![\/\\])/.test(data.url) ? data.url : "/staff";
   event.waitUntil(self.registration.showNotification(title, {
     body: typeof data.body === "string" ? data.body : "",
     tag: typeof data.tag === "string" ? data.tag : undefined,
@@ -17,7 +17,8 @@ self.addEventListener("push", (event) => {
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = new URL(event.notification.data?.url || "/staff", self.location.origin);
+  let target = new URL(event.notification.data?.url || "/staff", self.location.origin);
+  if (target.origin !== self.location.origin) target = new URL("/staff", self.location.origin);
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const client of windows) {

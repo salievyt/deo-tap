@@ -195,10 +195,10 @@ test('invitations: one-time, expiring, revocable; manager invites only by owner;
   const inv = ok(await v.owner.post(`${base}/invitations`, {role: 'waiter', zone_ids: [v.hall]}), 201);
   const token = inv.url.split('/invite/')[1];
   assert.equal(v.one('SELECT COUNT(*) AS n FROM venue_invitations WHERE token_hash=?', token).n, 0, 'raw token is not stored');
-  assert.equal(ok(await newcomer.get(`/api/v1/venue/invitations/${token}`)).status, 'pending');
+  assert.equal(ok(await newcomer.post('/api/v1/venue/invitations/preview', {token})).status, 'pending');
   ok(await newcomer.post('/api/v1/venue/invitations/accept', {token}));
   assert.equal((await other.post('/api/v1/venue/invitations/accept', {token})).status, 410, 'one-time');
-  assert.equal(ok(await other.get(`/api/v1/venue/invitations/${token}`)).status, 'accepted');
+  assert.equal(ok(await other.post('/api/v1/venue/invitations/preview', {token})).status, 'accepted');
   // Expired
   const expired = ok(await v.owner.post(`${base}/invitations`, {role: 'waiter', zone_ids: []}), 201);
   v.sql('UPDATE venue_invitations SET expires_at=? WHERE id=?', new Date(Date.now() - 1000).toISOString(), expired.id);
@@ -418,19 +418,19 @@ test('push: new visit notifies on-shift zone staff; gone subscriptions are remov
   const ua = await crypto.subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
   const keys = {p256dh: b64urlEncode(await crypto.subtle.exportKey('raw', ua.publicKey)), auth: b64urlEncode(crypto.getRandomValues(new Uint8Array(16)))};
   ok(await v.waiter.post(`${v.base}/shift/start`));
-  ok(await v.waiter.post(`${v.base}/push/subscribe`, {subscription: {endpoint: 'https://push.example.net/w1', keys}}), 201);
-  ok(await v.waiter2.post(`${v.base}/push/subscribe`, {subscription: {endpoint: 'https://push.example.net/w2', keys}}), 201);
+  ok(await v.waiter.post(`${v.base}/push/subscribe`, {subscription: {endpoint: 'https://fcm.googleapis.com/fcm/send/w1', keys}}), 201);
+  ok(await v.waiter2.post(`${v.base}/push/subscribe`, {subscription: {endpoint: 'https://fcm.googleapis.com/fcm/send/w2', keys}}), 201);
   assert.equal((await v.waiter.post(`${v.base}/push/subscribe`, {subscription: {endpoint: 'http://insecure.example.net', keys}})).status, 400);
   const sent = [], original = globalThis.fetch;
   globalThis.fetch = async url => { sent.push(String(url)); return new Response(null, {status: String(url).endsWith('w1') ? 201 : 410}); };
   try {
     await seat(v, 'Стол 1');
-    assert.deepEqual(sent, ['https://push.example.net/w1'], 'only on-shift zone staff (waiter-2 is off shift)');
+    assert.deepEqual(sent, ['https://fcm.googleapis.com/fcm/send/w1'], 'only on-shift zone staff (waiter-2 is off shift)');
     ok(await v.waiter2.post(`${v.base}/shift/start`));
     sent.length = 0;
     await seat(v, 'Стол 2');
-    assert.deepEqual(sent.sort(), ['https://push.example.net/w1', 'https://push.example.net/w2']);
-    assert.equal(v.one('SELECT COUNT(*) AS n FROM venue_push_subscriptions WHERE endpoint=?', 'https://push.example.net/w2').n, 0, '410 removes subscription');
+    assert.deepEqual(sent.sort(), ['https://fcm.googleapis.com/fcm/send/w1', 'https://fcm.googleapis.com/fcm/send/w2']);
+    assert.equal(v.one('SELECT COUNT(*) AS n FROM venue_push_subscriptions WHERE endpoint=?', 'https://fcm.googleapis.com/fcm/send/w2').n, 0, '410 removes subscription');
     assert.equal(ok(await v.owner.get('/api/v1/venue/push-key')).public_key, v.env.VAPID_PUBLIC_KEY);
   } finally { globalThis.fetch = original; }
 });
@@ -617,7 +617,8 @@ test('security: guest tokens, cookies, origin checks and rate limits', async () 
   assert.equal((await g.post(`/api/v1/guest/${v.token('Стол 1')}/calls`, {call_type_id: 12345}, GUEST)).status, 400);
   // Cancel only own sent call
   assert.equal((await g.post(`/api/v1/guest/${v.token('Стол 1')}/calls/999/cancel`, {}, GUEST)).status, 409);
-  // Rate limit on calls per guest token
+  // Rate limit on calls per guest token (a created call materialises the counter row)
+  await g.post(`/api/v1/guest/${v.token('Стол 1')}/calls`, {call_type_id: typeId(state, 'waiter')}, GUEST);
   v.sql("UPDATE rate_limits SET attempts=? WHERE 1", VENUE_LIMITS.guest_calls_per_token_hour);
   assert.equal((await g.post(`/api/v1/guest/${v.token('Стол 1')}/calls`, {call_type_id: typeId(state, 'bill')}, GUEST)).status, 429);
   // Guest view never contains staff emails or other tables
@@ -692,4 +693,58 @@ test('maintenance: guest tokens of visits closed over a day ago are removed', as
   v.sql('UPDATE venue_state SET maintained_at=NULL');
   ok(await v.owner.get(`${v.base}/board`));
   assert.equal(v.one('SELECT COUNT(*) AS n FROM venue_guest_tokens WHERE visit_id=?', visit.id).n, 0);
+});
+
+test('audit fixes: disabled staff cannot self-revive, admins cannot edit managers, staff PATCH is optimistic', async () => {
+  const v = await venue();
+  // A spare invitation cannot bring back an account the owner disabled.
+  const spare = ok(await v.owner.post(`${v.base}/invitations`, {role: 'waiter', zone_ids: [v.hall]}), 201);
+  ok(await v.owner.patch(`${v.base}/staff/waiter-1`, {status: 'disabled'}));
+  assert.equal((await v.waiter.post('/api/v1/venue/invitations/accept', {token: spare.url.split('/invite/')[1]})).status, 403);
+  assert.equal(v.one("SELECT status FROM venue_staff WHERE user_id='waiter-1'").status, 'disabled');
+  // Admin may not touch a manager row.
+  const admin = new Actor(v.env, 'admin-1', 'admin@example.net');
+  await admin.get('/api/v1/auth/session');
+  v.sql("INSERT INTO memberships (organization_id,user_id,role) VALUES (?,?,'admin')", v.org.id, 'admin-1');
+  const managerInvite = ok(await v.owner.post(`${v.base}/invitations`, {role: 'manager', zone_ids: []}), 201);
+  const manager = new Actor(v.env, 'manager-1', 'manager@example.net');
+  await manager.get('/api/v1/auth/session');
+  ok(await manager.post('/api/v1/venue/invitations/accept', {token: managerInvite.url.split('/invite/')[1]}));
+  assert.equal((await admin.patch(`${v.base}/staff/manager-1`, {status: 'disabled'})).status, 403);
+  // A manager cannot be demoted by a waiter invitation.
+  const waiterInvite = ok(await v.owner.post(`${v.base}/invitations`, {role: 'waiter', zone_ids: [v.hall]}), 201);
+  assert.equal((await manager.post('/api/v1/venue/invitations/accept', {token: waiterInvite.url.split('/invite/')[1]})).status, 409);
+  // Stale read: if_updated_at mismatch is a conflict and nothing changes.
+  const before = v.one("SELECT * FROM venue_staff WHERE user_id='waiter-2'");
+  assert.equal((await v.owner.patch(`${v.base}/staff/waiter-2`, {display_name: 'X', if_updated_at: '2000-01-01T00:00:00.000Z'})).status, 409);
+  assert.deepEqual(v.one("SELECT * FROM venue_staff WHERE user_id='waiter-2'"), before);
+  // Names shown to staff never expose full emails.
+  ok(await v.waiter2.post(`${v.base}/shift/start`));
+  const board = ok(await v.waiter2.get(`${v.base}/board`));
+  assert.ok(!JSON.stringify(board.staff_on_shift).includes('@'));
+});
+
+test('audit fixes: guest resume costs no quota; a stale closed tab never reopens the table', async () => {
+  const v = await venue();
+  ok(await v.waiter.post(`${v.base}/shift/start`));
+  const {g, visit} = await seat(v);
+  // Exhaust the table and IP quota: a seated guest still resumes.
+  v.sql('UPDATE rate_limits SET attempts=100000');
+  assert.equal((await g.post(`/api/v1/guest/${v.token('Стол 1')}/visit`, {}, GUEST)).status, 200);
+  v.sql('DELETE FROM rate_limits');
+  // Close the visit and age it far beyond the old 30-minute window.
+  ok(await v.waiter.post(`${v.base}/visits/${visit.id}/claim`));
+  ok(await v.waiter.post(`${v.base}/visits/${visit.id}/close`));
+  v.sql("UPDATE venue_visits SET closed_at='2000-01-01T00:00:00.000Z' WHERE id=?", visit.id);
+  const again = ok(await g.post(`/api/v1/guest/${v.token('Стол 1')}/visit`, {}, GUEST));
+  assert.equal(again.visit.open, false);
+  assert.equal(v.one('SELECT COUNT(*) AS n FROM venue_visits WHERE closed_at IS NULL').n, 0, 'no automatic reopen');
+  assert.equal((await g.post(`/api/v1/guest/${v.token('Стол 1')}/visit`, {restart: true}, GUEST)).status, 201);
+  // Hidden tabs do not count as presence.
+  const aged = new Date(Date.now() - 5 * 60000).toISOString();
+  v.sql('UPDATE venue_visits SET last_activity_at=? WHERE closed_at IS NULL', aged);
+  ok(await g.get(`/api/v1/guest/${v.token('Стол 1')}/state?visible=0`));
+  assert.equal(v.one('SELECT last_activity_at FROM venue_visits WHERE closed_at IS NULL').last_activity_at, aged);
+  ok(await g.get(`/api/v1/guest/${v.token('Стол 1')}/state?visible=1`));
+  assert.notEqual(v.one('SELECT last_activity_at FROM venue_visits WHERE closed_at IS NULL').last_activity_at, aged);
 });

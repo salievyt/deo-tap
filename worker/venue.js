@@ -15,7 +15,7 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 const rows = result => result?.results ?? [];
-const nameSql = (staff, user) => `COALESCE(NULLIF(${staff}.display_name,''),${user}.email)`;
+const nameSql = (staff, user) => `COALESCE(NULLIF(${staff}.display_name,''),substr(${user}.email,1,instr(${user}.email,'@')-1))`;
 
 /* ------------------------------------------------------------------ access */
 
@@ -136,7 +136,8 @@ async function notify(env, db, org, {zoneId, waiterId = null, escalate = false, 
       else if (outcomes[index] === 'ok') updates.push(db.prepare('UPDATE venue_push_subscriptions SET last_success_at=?,failures=0 WHERE id=?').bind(stamp, s.id));
       else updates.push(db.prepare('UPDATE venue_push_subscriptions SET failures=failures+1 WHERE id=?').bind(s.id));
     });
-    if (updates.length) await db.batch(updates.slice(0, 50));
+    updates.push(db.prepare('DELETE FROM venue_push_subscriptions WHERE organization_id=? AND failures>=5').bind(org));
+    if (updates.length) await db.batch(updates.slice(-50));
     const sent = outcomes.filter(value => value === 'ok').length;
     if (targets.length && sent < targets.length) console.warn('venue_push_partial', {targets: targets.length, sent});
     return {configured: true, sent, targets: targets.length};
@@ -311,7 +312,7 @@ async function visitsApi(request, env, h, a, route, method) {
     if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 50)) h.fail(400, 'Количество гостей: от 1 до 50.');
     const stamp = h.now();
     const result = await db.batch([
-      db.prepare('UPDATE venue_visits SET guest_count=?,updated_at=? WHERE id=? AND closed_at IS NULL').bind(guests, stamp, visit.id),
+      db.prepare('UPDATE venue_visits SET guest_count=?,updated_at=? WHERE id=? AND closed_at IS NULL AND (waiter_id=? OR ?=1)').bind(guests, stamp, visit.id, a.user, a.supervise ? 1 : 0),
       eventIfChanged(db, a.org, visit.id, 'guest_count_set', a.user, {guest_count: guests}, stamp),
       bumpIfChanged(db, a.org, stamp),
     ]);
@@ -331,7 +332,7 @@ async function visitsApi(request, env, h, a, route, method) {
     await eligibleTarget(db, h, a, data.to, [visit.zone_id]);
     const stamp = h.now();
     const result = await db.batch([
-      db.prepare("UPDATE venue_visits SET waiter_id=?,updated_at=?,last_activity_at=? WHERE id=? AND status='serving' AND waiter_id=?").bind(data.to, stamp, stamp, visit.id, visit.waiter_id),
+      db.prepare(`UPDATE venue_visits SET waiter_id=?,updated_at=?,last_activity_at=? WHERE id=? AND status='serving' AND waiter_id=? AND ${openShiftSql}`).bind(data.to, stamp, stamp, visit.id, visit.waiter_id, a.org, data.to),
       eventIfChanged(db, a.org, visit.id, 'visit_transferred', a.user, {from: visit.waiter_id, to: data.to}, stamp),
       bumpIfChanged(db, a.org, stamp),
     ]);
@@ -398,6 +399,7 @@ async function visitsApi(request, env, h, a, route, method) {
     if (typeof data.expect_title === 'string' && data.expect_title !== item.title) h.fail(409, 'Меню изменилось. Откройте его заново.');
     if (Number.isInteger(data.expect_price_cents) && data.expect_price_cents !== item.price_cents) h.fail(409, 'Цена позиции изменилась. Откройте меню заново.');
     if (!item.available) h.fail(409, 'Позиции нет в наличии.');
+    if (item.price_cents > 1_000_000_000) h.fail(400, 'Цена позиции превышает допустимую.');
     lineTotal(item.price_cents, quantity);
     const stamp = h.now(), itemId = h.randomId();
     const result = await db.batch([
@@ -491,8 +493,8 @@ async function shiftApi(request, env, h, a, route, method) {
       if (data.to === a.user) h.fail(400, 'Выберите другого сотрудника.');
       await eligibleTarget(db, h, a, data.to, [...new Set(mine.map(v => v.zone_id))]);
       statements.push(
-        db.prepare("INSERT INTO venue_events (organization_id,visit_id,kind,actor_id,data_json,created_at) SELECT organization_id,id,'visit_transferred',?,json_object('from',?,'to',?,'reason','shift_end'),? FROM venue_visits WHERE organization_id=? AND waiter_id=? AND status='serving'").bind(a.user, a.user, data.to, stamp, a.org, a.user),
-        db.prepare("UPDATE venue_visits SET waiter_id=?,updated_at=? WHERE organization_id=? AND waiter_id=? AND status='serving'").bind(data.to, stamp, a.org, a.user),
+        db.prepare(`INSERT INTO venue_events (organization_id,visit_id,kind,actor_id,data_json,created_at) SELECT organization_id,id,'visit_transferred',?,json_object('from',?,'to',?,'reason','shift_end'),? FROM venue_visits WHERE organization_id=? AND waiter_id=? AND status='serving' AND id IN (SELECT value FROM json_each(?)) AND ${openShiftSql}`).bind(a.user, a.user, data.to, stamp, a.org, a.user, JSON.stringify(mine.map(v => v.id)), a.org, data.to),
+        db.prepare(`UPDATE venue_visits SET waiter_id=?,updated_at=? WHERE organization_id=? AND waiter_id=? AND status='serving' AND id IN (SELECT value FROM json_each(?)) AND ${openShiftSql}`).bind(data.to, stamp, a.org, a.user, JSON.stringify(mine.map(v => v.id)), a.org, data.to),
       );
     } else if (data.mode === 'release') {
       statements.push(...releaseStatements(db, a, stamp, 'waiter_id=?', [a.user]));
@@ -502,7 +504,7 @@ async function shiftApi(request, env, h, a, route, method) {
   // lands between the check above and this batch makes the end fail instead.
   statements.push(
     db.prepare("UPDATE venue_shifts SET ended_at=?,end_reason='manual' WHERE organization_id=? AND user_id=? AND ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM venue_visits WHERE organization_id=? AND waiter_id=? AND status='serving')").bind(stamp, a.org, a.user, a.org, a.user),
-    eventIfChanged(db, a.org, null, 'shift_ended', a.user, {mode: data.mode ?? null, to: data.to ?? null, visits: mine.length}, stamp),
+    eventIfChanged(db, a.org, null, 'shift_ended', a.user, {mode: ['transfer', 'release'].includes(data.mode) ? data.mode : null, to: typeof data.to === 'string' && data.to.length <= 256 ? data.to : null, visits: mine.length}, stamp),
     bump(db, a.org, stamp),
   );
   const ended = await db.batch(statements);
@@ -533,7 +535,7 @@ async function pushApi(request, env, h, a, route, method) {
     if (!sub) h.fail(400, 'Некорректная подписка браузера.');
     const count = await db.prepare('SELECT COUNT(*) AS n FROM venue_push_subscriptions WHERE organization_id=? AND user_id=?').bind(a.org, a.user).first();
     if (count.n >= 10) await db.prepare('DELETE FROM venue_push_subscriptions WHERE id IN (SELECT id FROM venue_push_subscriptions WHERE organization_id=? AND user_id=? ORDER BY created_at LIMIT 1)').bind(a.org, a.user).run();
-    await db.prepare('INSERT INTO venue_push_subscriptions (id,organization_id,user_id,endpoint,p256dh,auth,created_at,failures) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT(organization_id,endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,failures=0').bind(h.randomId(), a.org, a.user, sub.endpoint, sub.p256dh, sub.auth, h.now()).run();
+    await db.prepare('INSERT INTO venue_push_subscriptions (id,organization_id,user_id,endpoint,p256dh,auth,created_at,failures) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT(organization_id,endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,failures=0 WHERE venue_push_subscriptions.user_id=excluded.user_id OR venue_push_subscriptions.p256dh=excluded.p256dh').bind(h.randomId(), a.org, a.user, sub.endpoint, sub.p256dh, sub.auth, h.now()).run();
     return h.json({subscribed: true}, 201);
   }
   if (route[0] === 'unsubscribe') {
@@ -623,7 +625,7 @@ async function manageApi(request, env, h, a, route, method) {
       const zone = await zoneOf(db, h, a, data.zone_id);
       const count = await db.prepare('SELECT COUNT(*) AS n FROM venue_tables WHERE organization_id=?').bind(a.org).first();
       const names = data.names ?? [data.name];
-      if (!Array.isArray(names) || !names.length || names.length > 50) h.fail(400, 'Передайте от 1 до 50 названий столов.');
+      if (!Array.isArray(names) || !names.length || names.length > 48) h.fail(400, 'Передайте от 1 до 48 названий столов за раз.');
       if (count.n + names.length > VENUE_LIMITS.tables) h.fail(409, `Допускается до ${VENUE_LIMITS.tables} столов.`);
       const statements = names.map((name, index) => db.prepare('INSERT INTO venue_tables (id,organization_id,zone_id,name,position,active,public_token,created_at,updated_at) VALUES (?,?,?,?,?,1,?,?,?)').bind(h.randomId(), a.org, zone.id, h.text(name, 'Название стола', 60, true), count.n + index, newToken(h), stamp, stamp));
       await db.batch([...statements, event(db, a.org, null, 'tables_created', a.user, {zone_id: zone.id, count: names.length}), bump(db, a.org, stamp)]);
@@ -714,26 +716,34 @@ async function manageApi(request, env, h, a, route, method) {
     const staff = await db.prepare('SELECT * FROM venue_staff WHERE organization_id=? AND user_id=?').bind(a.org, target).first();
     if (!staff) h.fail(404, 'Сотрудник не найден.');
     const data = await h.payload(request);
+    if (staff.role === 'manager' && a.role !== 'owner') h.fail(403, 'Менеджеров изменяет только владелец.');
+    if (data.if_updated_at !== undefined && data.if_updated_at !== staff.updated_at) h.fail(409, 'Данные сотрудника изменились. Обновите страницу.');
     const role = data.role ?? staff.role, status = data.status ?? staff.status;
     if (!['waiter', 'manager'].includes(role) || !['active', 'disabled'].includes(status)) h.fail(400, 'Некорректная роль или статус.');
     if ((role === 'manager' || staff.role === 'manager') && role !== staff.role && a.role !== 'owner') h.fail(403, 'Роль менеджера меняет только владелец.');
-    const statements = [db.prepare('UPDATE venue_staff SET role=?,status=?,display_name=?,updated_at=? WHERE organization_id=? AND user_id=?').bind(role, status, data.display_name === undefined ? staff.display_name : h.text(data.display_name, 'Имя', 80), stamp, a.org, target)];
+    // Optimistic lock: the UPDATE only wins against the row we read; every
+    // follow-up statement is guarded by "this request's stamp is on the row".
+    const won = '(SELECT updated_at FROM venue_staff WHERE organization_id=? AND user_id=?)=?', wb = [a.org, target, stamp];
+    const statements = [db.prepare('UPDATE venue_staff SET role=?,status=?,display_name=?,updated_at=? WHERE organization_id=? AND user_id=? AND updated_at=? AND role=? AND status=?').bind(role, status, data.display_name === undefined ? staff.display_name : h.text(data.display_name, 'Имя', 80), stamp, a.org, target, staff.updated_at, staff.role, staff.status)];
     if (data.zone_ids !== undefined) {
       if (!Array.isArray(data.zone_ids)) h.fail(400, 'Выберите зоны.');
       const valid = rows(await db.prepare('SELECT id FROM venue_zones WHERE organization_id=?').bind(a.org).all()).map(z => z.id);
       const zones = [...new Set(data.zone_ids.map(z => h.id(z)))];
       if (zones.some(z => !valid.includes(z))) h.fail(400, 'Зона не найдена.');
-      statements.push(db.prepare('DELETE FROM venue_staff_zones WHERE organization_id=? AND user_id=?').bind(a.org, target));
-      for (const zone of zones) statements.push(db.prepare('INSERT INTO venue_staff_zones (organization_id,user_id,zone_id) VALUES (?,?,?)').bind(a.org, target, zone));
+      statements.push(db.prepare(`DELETE FROM venue_staff_zones WHERE organization_id=? AND user_id=? AND ${won}`).bind(a.org, target, ...wb));
+      statements.push(db.prepare(`INSERT INTO venue_staff_zones (organization_id,user_id,zone_id) SELECT ?,?,value FROM json_each(?) WHERE ${won}`).bind(a.org, target, JSON.stringify(zones), ...wb));
     }
     if (status === 'disabled' && staff.status !== 'disabled') {
       // Disabling revokes new operations at once and hands active tables back to the queue.
-      statements.push(...releaseStatements(db, {...a}, stamp, 'waiter_id=?', [target]),
-        db.prepare("UPDATE venue_shifts SET ended_at=?,end_reason='disabled' WHERE organization_id=? AND user_id=? AND ended_at IS NULL").bind(stamp, a.org, target),
-        db.prepare('DELETE FROM venue_push_subscriptions WHERE organization_id=? AND user_id=?').bind(a.org, target));
+      statements.push(...releaseStatements(db, a, stamp, `waiter_id=? AND ${won}`, [target, ...wb]),
+        db.prepare(`UPDATE venue_shifts SET ended_at=?,end_reason='disabled' WHERE organization_id=? AND user_id=? AND ended_at IS NULL AND ${won}`).bind(stamp, a.org, target, ...wb),
+        db.prepare(`DELETE FROM venue_push_subscriptions WHERE organization_id=? AND user_id=? AND ${won}`).bind(a.org, target, ...wb));
     }
-    statements.push(event(db, a.org, null, 'staff_updated', a.user, {user_id: target, role, status, zone_ids: data.zone_ids}), bump(db, a.org, stamp));
-    await db.batch(statements);
+    statements.push(
+      db.prepare(`INSERT INTO venue_events (organization_id,visit_id,kind,actor_id,data_json,created_at) SELECT ?,NULL,'staff_updated',?,?,? WHERE ${won}`).bind(a.org, a.user, JSON.stringify({user_id: target, role, status, zone_ids: data.zone_ids}), stamp, ...wb),
+      db.prepare(`UPDATE venue_state SET version=version+1,updated_at=? WHERE organization_id=? AND ${won}`).bind(stamp, a.org, ...wb));
+    const result = await db.batch(statements);
+    if (!result[0].meta.changes) h.fail(409, 'Данные сотрудника изменились. Обновите страницу.');
     return done();
   }
   h.fail(404, 'Маршрут не найден.');
@@ -821,10 +831,19 @@ async function invitationsApi(request, env, h, user, route, method) {
     if (Date.parse(invite.expires_at) <= Date.now()) h.fail(410, 'Срок действия приглашения истёк. Попросите новое.');
     const member = await db.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?').bind(invite.organization_id, user.id).first();
     if (member && ['owner', 'admin'].includes(member.role)) h.fail(409, 'Вы уже управляете этим заведением как владелец или администратор.');
+    const existing = await db.prepare('SELECT role,status FROM venue_staff WHERE organization_id=? AND user_id=?').bind(invite.organization_id, user.id).first();
+    // An invitation never revives an account the owner disabled, nor demotes a manager.
+    if (existing?.status === 'disabled') h.fail(403, 'Доступ к заведению отключён владельцем. Обратитесь к нему напрямую.');
+    if (existing?.role === 'manager' && invite.role === 'waiter') h.fail(409, 'Вы уже менеджер этого заведения.');
+    if (!existing) {
+      const count = await db.prepare('SELECT COUNT(*) AS n FROM venue_staff WHERE organization_id=?').bind(invite.organization_id).first();
+      if (count.n >= VENUE_LIMITS.staff) h.fail(409, `В заведении уже ${VENUE_LIMITS.staff} сотрудников — это предел.`);
+    }
     const stamp = h.now(), guard = "EXISTS(SELECT 1 FROM venue_invitations WHERE id=? AND status='accepted' AND accepted_by=? AND accepted_at=?)";
     const result = await db.batch([
       db.prepare("UPDATE venue_invitations SET status='accepted',accepted_by=?,accepted_at=? WHERE id=? AND status='pending' AND expires_at>?").bind(user.id, stamp, invite.id, stamp),
       db.prepare(`INSERT INTO venue_staff (organization_id,user_id,role,status,display_name,created_at,updated_at) SELECT ?,?,?,'active',?,?,? WHERE ${guard} ON CONFLICT(organization_id,user_id) DO UPDATE SET role=excluded.role,status='active',display_name=CASE WHEN excluded.display_name!='' THEN excluded.display_name ELSE venue_staff.display_name END,updated_at=excluded.updated_at`).bind(invite.organization_id, user.id, invite.role, invite.display_name, stamp, stamp, invite.id, user.id, stamp),
+      db.prepare(`DELETE FROM venue_staff_zones WHERE organization_id=? AND user_id=? AND ${guard}`).bind(invite.organization_id, user.id, invite.id, user.id, stamp),
       db.prepare(`INSERT OR IGNORE INTO venue_staff_zones (organization_id,user_id,zone_id) SELECT ?,?,z.id FROM venue_zones z WHERE z.organization_id=? AND z.id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(invite.organization_id, user.id, invite.organization_id, invite.zone_ids_json, invite.id, user.id, stamp),
       db.prepare(`INSERT INTO venue_events (organization_id,visit_id,kind,actor_id,data_json,created_at) SELECT ?,NULL,'invitation_accepted',?,json_object('invitation_id',?,'role',?),? WHERE ${guard}`).bind(invite.organization_id, user.id, invite.id, invite.role, stamp, invite.id, user.id, stamp),
       db.prepare(`UPDATE venue_state SET version=version+1,updated_at=? WHERE organization_id=? AND ${guard}`).bind(stamp, invite.organization_id, invite.id, user.id, stamp),
@@ -832,9 +851,10 @@ async function invitationsApi(request, env, h, user, route, method) {
     if (!result[0].meta.changes) h.fail(410, 'Приглашение уже использовано или истекло.');
     return h.json({organization: {id: invite.organization_id, name: invite.org_name}, role: invite.role});
   }
-  if (route.length === 1 && method === 'GET') {
-    if (!/^[A-Za-z0-9_-]{40,64}$/.test(route[0])) h.fail(404, 'Приглашение не найдено.');
-    const invite = await db.prepare('SELECT i.status,i.role,i.expires_at,o.name AS org_name FROM venue_invitations i JOIN organizations o ON o.id=i.organization_id WHERE i.token_hash=?').bind(await sha256(`invite:${route[0]}`)).first();
+  if (route[0] === 'preview' && method === 'POST') {
+    const {token} = await h.payload(request);
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) h.fail(404, 'Приглашение не найдено.');
+    const invite = await db.prepare('SELECT i.status,i.role,i.expires_at,o.name AS org_name FROM venue_invitations i JOIN organizations o ON o.id=i.organization_id WHERE i.token_hash=?').bind(await sha256(`invite:${token}`)).first();
     if (!invite) h.fail(404, 'Приглашение не найдено.');
     const status = invite.status === 'pending' && Date.parse(invite.expires_at) <= Date.now() ? 'expired' : invite.status;
     return h.json({organization_name: invite.org_name, role: invite.role, status, expires_at: invite.expires_at});
@@ -896,7 +916,7 @@ async function guestVisit(db, h, request, table) {
   return {hash, visit};
 }
 function guestCookie(raw) { return `${GUEST_COOKIE}=${raw}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${VENUE_LIMITS.guest_cookie_hours * 3600}`; }
-async function guestState(db, h, table, visit, guests) {
+async function guestState(db, h, table, visit, guests, heartbeat = true) {
   const stamp = h.now(), nowMs = Date.parse(stamp);
   const statements = [db.prepare('SELECT id,kind,name,icon FROM venue_call_types WHERE organization_id=? AND active=1 ORDER BY position,id').bind(table.organization_id)];
   if (visit) statements.push(
@@ -904,7 +924,8 @@ async function guestState(db, h, table, visit, guests) {
     db.prepare("SELECT title,unit_price_cents,quantity FROM venue_order_items WHERE visit_id=? AND status='active' ORDER BY created_at,id").bind(visit.id),
     db.prepare(`SELECT NULLIF(st.display_name,'') AS name FROM venue_staff st WHERE st.organization_id=? AND st.user_id=?`).bind(table.organization_id, visit.waiter_id ?? ''),
     // Guest presence heartbeat keeps a waiting visit from being treated as abandoned.
-    db.prepare('UPDATE venue_visits SET last_activity_at=? WHERE id=? AND closed_at IS NULL AND last_activity_at<?').bind(stamp, visit.id, iso(nowMs - VENUE_LIMITS.guest_heartbeat_sec * 1000)),
+    // Only a visible page counts as presence, so a forgotten background tab lets a false scan expire.
+    db.prepare('UPDATE venue_visits SET last_activity_at=? WHERE id=? AND closed_at IS NULL AND last_activity_at<? AND ?=1').bind(stamp, visit.id, iso(nowMs - VENUE_LIMITS.guest_heartbeat_sec * 1000), heartbeat ? 1 : 0),
   );
   const result = (await db.batch(statements)).map(rows);
   const callTypes = result[0];
@@ -937,8 +958,8 @@ export async function guestApi(request, env, route, h) {
   if (action === 'state' && method === 'GET' && route.length === 2) {
     await maintain(db, env, table.organization_id, table.settings);
     const {visit} = await guestVisit(db, h, request, table);
-    const recent = visit && (!visit.closed_at || Date.parse(visit.closed_at) > Date.now() - VENUE_LIMITS.closed_resume_min * 60000) ? visit : null;
-    return h.json(await guestState(db, h, table, recent, guestsParam(request)));
+    const visible = new URL(request.url).searchParams.get('visible') === '1';
+    return h.json(await guestState(db, h, table, visit, guestsParam(request), visible));
   }
   if (action === 'menu' && method === 'GET' && route.length === 2) {
     if (!table.menu_id) return h.json({menu: null});
@@ -951,12 +972,14 @@ export async function guestApi(request, env, route, h) {
   if (!await h.organizationSubscriptionActive(db, table.organization_id, 'public_access')) h.fail(402, 'Заведение временно не принимает обращения через DEO TAP. Обратитесь к персоналу.');
   if (action === 'visit' && route.length === 2) {
     const data = await h.payload(request);
-    await h.limit(db, request, {id: `guest-table:${table.id}`}, 'guest-visit', VENUE_LIMITS.guest_visit_per_table_hour);
-    await h.limit(db, request, {id: `guest-ip:${ip}`}, 'guest-visit-ip', VENUE_LIMITS.guest_visit_per_ip_hour);
+    // Resuming this device's open visit costs no quota, so nobody can lock out seated guests.
     const current = await guestVisit(db, h, request, table);
     if (current.visit && !current.visit.closed_at) return h.json(await guestState(db, h, table, current.visit, null));
-    // A just-finished visit is shown as finished; a stale tab cannot reopen the table by itself.
-    if (current.visit && data.restart !== true && Date.parse(current.visit.closed_at) > Date.now() - VENUE_LIMITS.closed_resume_min * 60000) return h.json(await guestState(db, h, table, current.visit, null));
+    // A finished visit stays finished: a stale tab never reopens the table or joins
+    // the next party's visit without an explicit "start again" tap.
+    if (current.visit && data.restart !== true) return h.json(await guestState(db, h, table, current.visit, null));
+    await h.limit(db, request, {id: `guest-ip:${ip}`}, 'guest-visit-ip', VENUE_LIMITS.guest_visit_per_ip_hour);
+    await h.limit(db, request, {id: `guest-table:${table.id}`}, 'guest-visit', VENUE_LIMITS.guest_visit_per_table_hour);
     const stamp = h.now(), visitId = h.randomId();
     const result = await db.batch([
       db.prepare("INSERT INTO venue_visits (id,organization_id,table_id,zone_id,status,opened_at,last_activity_at,updated_at) VALUES (?,?,?,?,'waiting',?,?,?) ON CONFLICT DO NOTHING").bind(visitId, table.organization_id, table.id, table.zone_id, stamp, stamp, stamp),
@@ -976,10 +999,12 @@ export async function guestApi(request, env, route, h) {
   if (visit.closed_at) h.fail(410, 'Обслуживание за этим столом завершено. Отсканируйте QR-код снова, если вы ещё здесь.');
   if (action === 'calls' && route.length === 2) {
     const data = await h.payload(request);
-    await h.limit(db, request, {id: `guest-token:${hash}`}, 'guest-call', VENUE_LIMITS.guest_calls_per_token_hour);
-    await h.limit(db, request, {id: `guest-visit:${visit.id}`}, 'guest-call-visit', VENUE_LIMITS.guest_calls_per_visit_hour);
     const type = await db.prepare('SELECT id,name FROM venue_call_types WHERE id=? AND organization_id=? AND active=1').bind(h.id(data.call_type_id), table.organization_id).first();
     if (!type) h.fail(400, 'Этот тип обращения недоступен.');
+    // A repeated tap on an active request is answered without spending anyone's quota.
+    if (await db.prepare(`SELECT id FROM venue_calls WHERE visit_id=? AND call_type_id=? AND status IN ${ACTIVE_CALL}`).bind(visit.id, type.id).first()) return h.json({...await guestState(db, h, table, visit, null), deduplicated: true});
+    await h.limit(db, request, {id: `guest-token:${hash}`}, 'guest-call', VENUE_LIMITS.guest_calls_per_token_hour);
+    await h.limit(db, request, {id: `guest-visit:${visit.id}`}, 'guest-call-visit', VENUE_LIMITS.guest_calls_per_visit_hour);
     const stamp = h.now(), callId = h.randomId();
     const result = await db.batch([
       db.prepare("INSERT INTO venue_calls (id,organization_id,visit_id,call_type_id,status,created_at,notified_at,notify_count) SELECT ?,?,?,?,'sent',?,?,1 WHERE EXISTS(SELECT 1 FROM venue_visits WHERE id=? AND closed_at IS NULL) ON CONFLICT DO NOTHING").bind(callId, table.organization_id, visit.id, type.id, stamp, stamp, visit.id),
