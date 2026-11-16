@@ -748,3 +748,16 @@ test('audit fixes: guest resume costs no quota; a stale closed tab never reopens
   ok(await g.get(`/api/v1/guest/${v.token('Стол 1')}/state?visible=1`));
   assert.notEqual(v.one('SELECT last_activity_at FROM venue_visits WHERE closed_at IS NULL').last_activity_at, aged);
 });
+
+test('before migration 0008 is applied, venue routes say the module is not enabled (rest keeps working)', async () => {
+  const db = new TestD1(), env = {DB: db};
+  for (const t of db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'venue_%'").all()) db.sqlite.exec('PRAGMA foreign_keys=OFF; DROP TABLE ' + t.name);
+  const owner = new Actor(env, 'owner-x', 'owner@example.net');
+  await owner.get('/api/v1/auth/session');
+  const org = ok(await owner.post('/api/v1/organizations', {name: 'Кафе'}), 201);
+  const r = await owner.get(`/api/v1/venue/${org.id}/setup`);
+  assert.equal(r.status, 503); assert.equal(r.data.code, 'venue_not_enabled');
+  const g = await new Actor(env, null).get('/api/v1/guest/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/state');
+  assert.equal(g.data.code, 'venue_not_enabled');
+  ok(await owner.get('/api/v1/organizations'));
+});

@@ -633,7 +633,7 @@ export async function handleApi(request, env) {
     }
     if (route.join('/') === 'plans' && ['GET','HEAD'].includes(request.method)) return json({plans:await getPlans(db)});
     if (route[0] === 'guest') {
-      const result = await guestApi(request, env, route.slice(1), venueHelpers);
+      const result = await venueGuard(db, () => guestApi(request, env, route.slice(1), venueHelpers));
       return request.method === 'HEAD' ? new Response(null, result) : result;
     }
     if (!user) fail(401, 'Войдите, чтобы открыть кабинет.');
@@ -647,7 +647,7 @@ export async function handleApi(request, env) {
         await limit(db, request, user, 'venue-write', VENUE_LIMITS.staff_writes_per_hour);
         await ensureUser(db, user);
       }
-      const result = await venueApi(request, env, user, route.slice(1), venueHelpers);
+      const result = await venueGuard(db, () => venueApi(request, env, user, route.slice(1), venueHelpers));
       return request.method === 'HEAD' ? new Response(null, result) : result;
     }
     if (!['GET', 'HEAD'].includes(request.method)) {
@@ -680,6 +680,18 @@ export async function handleApi(request, env) {
   }
 }
 
+// Until the storage platform has applied migration 0008, venue routes explain
+// that the module is not enabled yet instead of a generic outage. The probe runs
+// only after an unexpected failure, so healthy requests pay nothing.
+async function venueGuard(db, run) {
+  try { return await run(); } catch (error) {
+    if (error instanceof HttpError) throw error;
+    let ready = true;
+    try { await db.prepare('SELECT organization_id FROM venue_state LIMIT 1').first(); } catch { ready = false; }
+    if (!ready) throw new HttpError(503, 'Обслуживание зала (столы, официанты, вызовы) ещё подключается на сервере. Остальные разделы работают, данные в сохранности.', {'Retry-After': '3600'}, {code: 'venue_not_enabled'});
+    throw error;
+  }
+}
 const venueHelpers = {json, fail, HttpError, payload, text, id, randomCode, randomId, now, limit, cookie, organizationSubscriptionActive, qrResponse, publicBase, publicMenuData};
 
 async function uploadPhoto(request, env, user) {
