@@ -138,6 +138,6 @@
 
 @keyframes ds-spin { to { transform: rotate(360deg); } }
 @keyframes ds-shimmer { to { background-position: -200% 0; } }
-@keyframes ds-pop { from { transform: scale(.96); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes ds-pop { from { transform: scale(.96); } to { transform: none; } }
 .ds .ds-pop { animation: ds-pop .18s ease-out; }
 @media (prefers-reduced-motion: reduce) { .ds *, .ds *::before { animation: none !important; transition: none !important; } }

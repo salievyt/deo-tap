@@ -82,7 +82,6 @@ export function AnalyticsPanel({ org }: SetupProps) {
               type="button"
               role="radio"
               aria-checked={days === d}
-              aria-selected={days === d}
               onClick={() => setDays(d)}
             >
               {d === 1 ? "Сутки" : `${d} дней`}

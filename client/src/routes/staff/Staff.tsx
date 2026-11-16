@@ -460,6 +460,35 @@ function StaffPanel({
                   />
                 ))}
             </Section>
+            {(() => {
+              // Accepted calls stay one tap away from "Выполнено" for the waiter who took them.
+              const accepted = board.visits.flatMap((v) =>
+                v.calls
+                  .filter((c) => c.status === "accepted" && (v.mine || board.me.can_supervise))
+                  .map((c) => ({ c, v })),
+              );
+              return accepted.length ? (
+                <Section title="Принятые вызовы" count={accepted.length} empty="">
+                  {accepted
+                    .sort((x, y) => x.c.created_at.localeCompare(y.c.created_at))
+                    .map(({ c, v }) => (
+                      <CallRow
+                        key={c.id}
+                        c={c}
+                        v={v}
+                        table={tableName(v.table_id)}
+                        zone={zoneName(v.zone_id)}
+                        flash={false}
+                        busy={busy}
+                        disabled={false}
+                        onAccept={() => undefined}
+                        onDone={() => act(`done-${c.id}`, `calls/${c.id}/done`)}
+                        onOpen={() => setOpen(v.id)}
+                      />
+                    ))}
+                </Section>
+              ) : null;
+            })()}
             <Section
               title="Новые столы"
               count={tables.length}
@@ -657,13 +686,15 @@ function CallRow({
         {c.escalated ? "Долго ждёт" : callStatusLabels[c.status]}
       </span>
       <div className="ds-row">
-        <ActionButton
-          busy={busy === `acc-${c.id}`}
-          disabled={disabled}
-          onClick={onAccept}
-        >
-          Принять
-        </ActionButton>
+        {c.status === "sent" ? (
+          <ActionButton
+            busy={busy === `acc-${c.id}`}
+            disabled={disabled}
+            onClick={onAccept}
+          >
+            Принять
+          </ActionButton>
+        ) : null}
         <ActionButton
           className="ds-btn ds-btn-primary"
           busy={busy === `done-${c.id}`}

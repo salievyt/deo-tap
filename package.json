@@ -7,7 +7,8 @@
     "validate": "node scripts/validate-artifact.mjs",
     "build:vercel": "node scripts/build-vercel.mjs",
     "test": "node --test worker/*.test.mjs platform/*.test.mjs",
-    "ci": "npm test && npm run build:vercel"
+    "ci": "npm test && npm run build:vercel",
+    "e2e": "playwright test -c e2e/playwright.config.mjs"
   },
   "dependencies": {
     "jose": "^6.2.13",
@@ -15,6 +16,8 @@
     "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.0",
     "esbuild": "^0.25.12"
   },
   "engines": {

@@ -445,7 +445,7 @@ function ZoneCard({
           <ActionButton
             type="submit"
             className="ds-btn ds-btn-primary"
-            disabled={!expanded.length || expanded.length > 50}
+            disabled={!expanded.length || expanded.length > 48}
             onAction={async () => {
               if (
                 await run(
@@ -465,8 +465,8 @@ function ZoneCard({
             className="ds-xs ds-muted"
             style={{ flexBasis: "100%" }}
           >
-            {expanded.length > 50
-              ? "За один раз можно добавить до 50 столов."
+            {expanded.length > 48
+              ? "За один раз можно добавить до 48 столов."
               : expanded.length > 1
                 ? `Будут созданы: ${expanded.slice(0, 5).join(", ")}${expanded.length > 5 ? "…" : ""}`
                 : "Диапазон через дефис создаёт сразу несколько столов."}

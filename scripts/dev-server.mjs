@@ -25,7 +25,7 @@ const args = process.argv.slice(2);
 const portIndex = args.indexOf('--port');
 const port = portIndex >= 0 ? Number(args[portIndex + 1]) : Number(process.env.PORT || 8787);
 const dbPath = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--port') || join(tmpdir(), 'deo-tap-dev.sqlite');
-const dist = resolve(root, 'client/dist');
+const dist = process.env.DEO_DEV_STATIC ? resolve(process.env.DEO_DEV_STATIC) : resolve(root, 'client/dist');
 
 const db = new TestD1(dbPath, {migrate: false});
 db.sqlite.exec('CREATE TABLE IF NOT EXISTS _dev_migrations (name TEXT PRIMARY KEY)');
